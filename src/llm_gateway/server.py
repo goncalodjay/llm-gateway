@@ -1,0 +1,35 @@
+import asyncio
+import signal
+
+from aiohttp import web
+
+from llm_gateway.config import Paths
+from llm_gateway.proxy.app import HEADER_LIMIT_BYTES, create_app
+from llm_gateway.recording.recorder import Recorder
+
+SHUTDOWN_SECONDS = 10
+
+
+async def serve(port: int, upstreams: dict[str, str], paths: Paths) -> None:
+    recorder = Recorder(paths.database)
+    runner = web.AppRunner(
+        create_app(port, upstreams, recorder),
+        access_log=None,
+        auto_decompress=False,
+        handler_cancellation=True,
+        max_field_size=HEADER_LIMIT_BYTES,
+        max_line_size=HEADER_LIMIT_BYTES,
+        shutdown_timeout=SHUTDOWN_SECONDS,
+    )
+    stop = asyncio.Event()
+    for signal_number in (signal.SIGTERM, signal.SIGINT):
+        asyncio.get_running_loop().add_signal_handler(signal_number, stop.set)
+
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", port).start()
+        recorder.start()
+        await stop.wait()
+    finally:
+        await runner.cleanup()
+    recorder.stop()

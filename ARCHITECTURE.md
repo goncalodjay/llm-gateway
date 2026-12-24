@@ -1,0 +1,44 @@
+# Arquitectura
+
+## Qué hace
+Un gateway HTTP local entre los agentes de código y los proveedores de modelos. Flujo de una llamada:
+
+1. El agente llama a `http://127.0.0.1:8377/<agente>/<ruta>`.
+2. `proxy` la reenvía al proveedor y devuelve cada fragmento de la respuesta en cuanto llega, mientras guarda una copia en memoria.
+3. Al terminar, la copia pasa a la cola de `recording`. Un hilo propio la interpreta, oculta los secretos y la escribe en SQLite.
+
+## Carpetas
+- `src/llm_gateway/cli.py`: comandos. Sin reglas propias.
+- `src/llm_gateway/server.py`: une proxy y registro, y gestiona arranque y parada.
+- `src/llm_gateway/config.py`: rutas de archivos y `config.toml`.
+- `src/llm_gateway/proxy/`: servidor y cliente HTTP, y las cabeceras que se reenvían.
+- `src/llm_gateway/recording/`: cola y hilo escritor, interpretación de cada llamada, ocultación de secretos y división del contenido.
+- `src/llm_gateway/formats/`: lectura de los protocolos (SSE, Anthropic Messages, compresión).
+- `src/llm_gateway/storage/`: esquema, migraciones y acceso a SQLite.
+- `tests/`: refleja `src/llm_gateway/`. `tests/support/` tiene el proveedor local y el arranque del gateway real.
+
+## Dependencias
+- `cli` -> `server` -> `proxy` y `recording`.
+- `proxy` -> `recording` (le entrega las llamadas) y `formats` (qué compresiones se saben leer).
+- `recording` -> `formats` y `storage`. `storage` usa los tipos de `recording` (`call`, `content`).
+- `formats`, `recording/secrets.py` y `recording/content.py` son lógica pura: no importan aiohttp ni sqlite3.
+- Sistemas externos: el proveedor (`https://api.anthropic.com`, desde `proxy/app.py`) y el archivo SQLite (desde `storage/database.py`).
+
+## Convenciones
+- Un fallo de registro nunca llega al agente: se anota en `recording_gaps` con su motivo (`storage_error`, `interpretation_error`, `queue_full`).
+- Lo desconocido es `NULL`, nunca 0.
+- `UnredactedExchange` contiene los datos originales, con secretos, y solo vive en memoria. `Call` y `StoredBody` ya no los tienen y son lo único que recibe `storage`.
+- El log no incluye mensajes de excepciones no controladas, porque pueden citar cabeceras o contenido.
+- Fechas en milisegundos UTC. Mensajes para el usuario en español; código en inglés.
+- Archivos con permisos 0600 y directorios 0700.
+- El esquema solo cambia añadiendo una migración al final de `MIGRATIONS`.
+- `uv run pytest` arranca el gateway como proceso real contra un proveedor local, con archivos temporales.
+
+## Decisiones
+- **A1. aiohttp como servidor y cliente.** Cubre HTTP, streaming y WebSocket con una sola biblioteca, y permite reenviar los bytes sin interpretarlos.
+- **A2. Registro en un hilo con cola limitada a 256 MiB.** SQLite, la compresión y las expresiones regulares no bloquean la transmisión. Si la cola se llena, se pierde el contenido de la llamada, no la llamada.
+- **A3. Se guarda el mensaje recompuesto, no los eventos.** Un secreto partido entre dos eventos solo se detecta con el texto unido.
+- **A4. Contenido en bloques por hash.** Cada llamada repite todo el historial; guardar por separado cada mensaje, herramienta y bloque de sistema evita copias. El hash se calcula después de ocultar los secretos.
+- **A5. `accept-encoding` se limita a gzip, deflate y zstd.** Son las que la biblioteca estándar sabe leer para la copia; el agente recibe los bytes originales.
+- **A6. Solo se atienden peticiones con `Host` local.** Evita que una web abierta en el navegador use el gateway mediante DNS rebinding.
+- **A7. No se reintenta ni se siguen redirecciones.** Los agentes ya lo hacen; duplicarlo multiplicaría las llamadas.
