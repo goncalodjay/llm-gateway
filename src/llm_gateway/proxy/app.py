@@ -9,6 +9,7 @@ from multidict import CIMultiDict
 from yarl import URL
 
 from llm_gateway.agents.registry import Destinations, UnknownDestination
+from llm_gateway.api.errors import ApiError
 from llm_gateway.proxy.headers import request_headers, response_headers
 from llm_gateway.recording.call import Arrival, Call, UnredactedExchange
 from llm_gateway.recording.recorder import Recorder
@@ -16,6 +17,8 @@ from llm_gateway.recording.secrets import redact_headers, redact_path
 
 CONNECT_SECONDS = 30
 HEADER_LIMIT_BYTES = 256 * 1024
+API_PREFIX = "/api/v1"
+LOCAL_ONLY = "solo se admiten llamadas locales"
 UNREACHABLE = "llm-gateway: no se pudo contactar con el proveedor"
 UNKNOWN_DESTINATION = "llm-gateway: no se pudo leer a qué proveedor enviar la llamada; mira el log"
 INFERENCE_ROUTES = {"claude": "/v1/messages"}
@@ -26,13 +29,16 @@ _RECORDER = web.AppKey("recorder", Recorder)
 _SESSION = web.AppKey("session", aiohttp.ClientSession)
 
 
-def create_app(port: int, destinations: Destinations, recorder: Recorder) -> web.Application:
+def create_app(
+    port: int, destinations: Destinations, recorder: Recorder, api: web.Application
+) -> web.Application:
     app = web.Application(middlewares=[_only_local_hosts(port)], client_max_size=0)
     app[_DESTINATIONS] = destinations
     app[_RECORDER] = recorder
     app.cleanup_ctx.append(_client_session)
     app.on_response_prepare.append(_drop_added_headers)
     app.router.add_get("/healthz", _health)
+    app.add_subapp(API_PREFIX, api)
     app.router.add_route("*", "/{agent}", _forward)
     app.router.add_route("*", "/{agent}/{route:.*}", _forward)
     return app
@@ -44,7 +50,9 @@ def _only_local_hosts(port: int):
     @web.middleware
     async def middleware(request: web.Request, handler) -> web.StreamResponse:
         if request.headers.get("Host", "").lower() not in allowed or _sent_by_a_website(request):
-            return _error(403, "permission_error", "llm-gateway: solo se admiten llamadas locales")
+            if request.path.startswith(API_PREFIX):
+                return ApiError(403, "forbidden", LOCAL_ONLY).response()
+            return _error(403, "permission_error", f"llm-gateway: {LOCAL_ONLY}")
         return await handler(request)
 
     return middleware

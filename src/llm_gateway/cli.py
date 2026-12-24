@@ -12,6 +12,7 @@ from pathlib import Path
 
 from llm_gateway.agents.claude_code import ADAPTERS
 from llm_gateway.agents.connection import CannotChange
+from llm_gateway.api.token import load_or_create_token
 from llm_gateway.commands import connect, disconnect, manage_service, status
 from llm_gateway.config import ConfigError, Paths, load_config
 from llm_gateway.formats.breakdown import PART_NAMES
@@ -130,12 +131,13 @@ def _serve(requested_port: int | None) -> int:
     try:
         config = load_config(paths.config_file)
         paths.create_private_directories()
+        token = load_or_create_token(paths.api_token)
         _log_to(paths)
     except (ConfigError, OSError) as error:
         return _fail(str(error))
     port = config.port if requested_port is None else requested_port
     try:
-        asyncio.run(serve(port, config.upstreams, paths))
+        asyncio.run(serve(port, config, paths, token))
     except OSError as error:
         if error.errno == errno.EADDRINUSE:
             return _fail(f"El puerto {port} ya está en uso")
