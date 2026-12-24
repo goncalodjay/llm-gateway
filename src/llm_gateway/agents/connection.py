@@ -1,3 +1,4 @@
+import contextlib
 import hashlib
 import json
 import os
@@ -100,7 +101,13 @@ class AgentConnections:
                 raise
 
     def connected(self) -> tuple[Connection, ...]:
-        return self._load().items
+        found = {(item.agent, item.file): item for item in self._load().items}
+        for agent, adapter in ADAPTERS.items():
+            for profile in adapter.profiles():
+                with contextlib.suppress(CannotChange, OSError):
+                    if connection := self.find(agent, profile):
+                        found.setdefault((agent, connection.file), connection)
+        return tuple(found.values())
 
     def find(self, agent: str, profile: Path) -> Connection | None:
         adapter = ADAPTERS[agent]

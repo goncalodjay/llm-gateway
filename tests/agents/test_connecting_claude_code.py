@@ -101,6 +101,13 @@ async def test_the_previous_address_receives_the_calls_and_is_the_only_one(
             await response.read()
         assert (len(company.received), len(provider.received)) == (2, 0)
 
+        await gateway.stop()
+        (gateway.state / "connections.json").write_text("{")
+        await gateway.start()
+        async with agent.post(f"{gateway.url}/claude/v1/messages", json={}) as response:
+            assert response.status == 502
+        assert (len(company.received), len(provider.received)) == (2, 0)
+
 
 async def test_nothing_changes_when_it_cannot_connect(gateway):
     settings = a_profile(gateway, b'{\n  "theme": \n}')
@@ -155,14 +162,20 @@ async def test_every_profile_is_disconnected_with_the_gateway_stopped_and_the_da
     for file in (settings, created, outside):
         await run(gateway, "connect", "claude", "--config-dir", str(file.parent), "--yes")
         assert f"{gateway.url}/claude" in file.read_text()
+    by_hand = a_profile(gateway, {"env": {KEY: f"{gateway.url}/claude"}}, ".claude-a-mano")
 
     await gateway.stop()
     gateway.database_file.write_bytes(b"no es una base" * 100)
+    valid_config = gateway.config_file.read_text()
     gateway.config_file.write_text("port = ")
     await run(gateway, "disconnect", "--all", "--yes")
     assert settings.is_symlink()
     assert linked.read_text() == '{"theme": "dark"}'
     assert (created.exists(), outside.read_text()) == (False, "{}")
+
+    gateway.config_file.write_text(valid_config)
+    await run(gateway, "disconnect", "--all", "--yes")
+    assert json.loads(by_hand.read_text()) == {"env": {}}
 
 
 async def test_status_shows_each_profile_and_what_was_not_recorded(gateway, agent):

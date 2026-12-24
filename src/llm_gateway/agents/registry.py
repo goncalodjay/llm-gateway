@@ -15,6 +15,10 @@ class DamagedRegistry(Exception):
     pass
 
 
+class UnknownDestination(Exception):
+    pass
+
+
 @dataclass(frozen=True)
 class Connection:
     agent: str
@@ -65,7 +69,10 @@ class Registry:
         except FileNotFoundError:
             return Connections()
         except (ValueError, KeyError, TypeError) as error:
-            raise DamagedRegistry(f"{self._file} está dañado") from error
+            raise DamagedRegistry(
+                f"{self._file} está dañado. Hay copias de la configuración original en"
+                f" {self._file.parent / 'backups'}"
+            ) from error
 
     def save(self, connections: Connections) -> None:
         saved = {
@@ -86,12 +93,14 @@ class Destinations:
         self._configured = configured
         self._file = file
         self._seen: tuple[int, int] | None = None
-        self._connected: Mapping[str, str] = {}
+        self._connected: Mapping[str, str] | None = None
 
     def of(self, agent: str) -> str | None:
-        self._refresh()
         if agent not in self._configured:
             return None
+        self._refresh()
+        if self._connected is None:
+            raise UnknownDestination
         return self._connected.get(agent, self._configured[agent])
 
     def _refresh(self) -> None:
@@ -100,9 +109,10 @@ class Destinations:
             seen = (status.st_ino, status.st_mtime_ns)
             if seen == self._seen:
                 return
-            self._seen = seen
             self._connected = Registry(self._file).load().destinations
+            self._seen = seen
         except FileNotFoundError:
-            return
+            if self._connected is None:
+                self._connected = {}
         except (DamagedRegistry, OSError) as error:
             log.error("No se pudo leer el destino de los agentes: %s", error)

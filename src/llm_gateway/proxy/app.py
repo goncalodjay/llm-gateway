@@ -8,7 +8,7 @@ from aiohttp import web
 from multidict import CIMultiDict
 from yarl import URL
 
-from llm_gateway.agents.registry import Destinations
+from llm_gateway.agents.registry import Destinations, UnknownDestination
 from llm_gateway.proxy.headers import request_headers, response_headers
 from llm_gateway.recording.call import Arrival, Call, UnredactedExchange
 from llm_gateway.recording.recorder import Recorder
@@ -17,6 +17,7 @@ from llm_gateway.recording.secrets import redact_headers, redact_path
 CONNECT_SECONDS = 30
 HEADER_LIMIT_BYTES = 256 * 1024
 UNREACHABLE = "llm-gateway: no se pudo contactar con el proveedor"
+UNKNOWN_DESTINATION = "llm-gateway: no se pudo leer a qué proveedor enviar la llamada; mira el log"
 INFERENCE_ROUTES = {"claude": "/v1/messages"}
 HEADERS_AIOHTTP_WOULD_ADD = ("User-Agent", "Accept", "Accept-Encoding", "Content-Type")
 
@@ -89,7 +90,10 @@ async def _drop_added_headers(request: web.Request, response: web.StreamResponse
 
 async def _forward(request: web.Request) -> web.StreamResponse:
     agent = request.match_info["agent"]
-    upstream = request.app[_DESTINATIONS].of(agent)
+    try:
+        upstream = request.app[_DESTINATIONS].of(agent)
+    except UnknownDestination:
+        return _error(502, "api_error", UNKNOWN_DESTINATION)
     if upstream is None:
         return _error(404, "not_found_error", "llm-gateway: agente desconocido")
 
