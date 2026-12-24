@@ -2,9 +2,11 @@ import json
 import sqlite3
 from collections.abc import Iterable
 from compression import zstd
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from llm_gateway.formats.breakdown import Breakdown
 from llm_gateway.recording.call import Call, Gap
 from llm_gateway.recording.content import StoredBody, rebuild
 
@@ -55,6 +57,30 @@ MIGRATIONS = (
         call_id TEXT
     ) STRICT;
     """,
+    """
+    ALTER TABLE calls ADD COLUMN first_token_ms INTEGER;
+    ALTER TABLE calls ADD COLUMN requested_model TEXT;
+    ALTER TABLE calls ADD COLUMN response_model TEXT;
+    ALTER TABLE calls ADD COLUMN stop_reason TEXT;
+    ALTER TABLE calls ADD COLUMN input_tokens INTEGER;
+    ALTER TABLE calls ADD COLUMN cache_read_tokens INTEGER;
+    ALTER TABLE calls ADD COLUMN cache_write_5m_tokens INTEGER;
+    ALTER TABLE calls ADD COLUMN cache_write_1h_tokens INTEGER;
+    ALTER TABLE calls ADD COLUMN output_tokens INTEGER;
+    ALTER TABLE calls ADD COLUMN thinking_tokens INTEGER;
+    ALTER TABLE calls ADD COLUMN web_search_requests INTEGER;
+    ALTER TABLE calls ADD COLUMN breakdown_pending INTEGER NOT NULL DEFAULT 0;
+    UPDATE calls SET breakdown_pending = 1 WHERE kind = 'inference' AND interpreted IS NOT NULL;
+    CREATE INDEX calls_without_breakdown ON calls (started_at) WHERE breakdown_pending = 1;
+    CREATE TABLE tool_uses (
+        call_id TEXT NOT NULL REFERENCES calls (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        name TEXT,
+        tool_use_id TEXT,
+        PRIMARY KEY (call_id, position)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX tool_uses_by_name ON tool_uses (name);
+    """,
 )
 
 
@@ -62,15 +88,21 @@ class NewerDatabase(Exception):
     pass
 
 
+class OutdatedDatabase(Exception):
+    pass
+
+
 class Database:
-    def __init__(self, file: Path) -> None:
-        self._connection = sqlite3.connect(file, isolation_level=None, timeout=5)
+    def __init__(self, file: Path, *, read_only: bool = False) -> None:
+        mode = "ro" if read_only else "rwc"
+        self._connection = sqlite3.connect(
+            f"{file.absolute().as_uri()}?mode={mode}", uri=True, isolation_level=None, timeout=5
+        )
         try:
-            self._connection.execute("PRAGMA auto_vacuum = INCREMENTAL")
-            self._connection.execute("PRAGMA journal_mode = WAL")
-            self._connection.execute("PRAGMA synchronous = NORMAL")
-            self._connection.execute("PRAGMA foreign_keys = ON")
-            self._migrate()
+            if read_only:
+                self._require_current_version()
+            else:
+                self._prepare()
         except BaseException:
             self._connection.close()
             raise
@@ -90,8 +122,26 @@ class Database:
     def save_finished(self, call: Call, bodies: dict[str, StoredBody]) -> None:
         with self._transaction():
             self._save_call(call)
+            if call.breakdown is not None:
+                self._write_breakdown(call.id, call.breakdown)
             for side, body in bodies.items():
                 self._save_body(call.id, side, body)
+
+    def calls_without_breakdown(self, limit: int) -> list[tuple[str, bool]]:
+        rows = self._connection.execute(
+            "SELECT id, interpreted FROM calls WHERE breakdown_pending = 1"
+            " ORDER BY started_at DESC LIMIT ?",
+            (limit,),
+        )
+        return [(call_id, bool(interpreted)) for call_id, interpreted in rows]
+
+    def save_breakdown(self, call_id: str, breakdown: Breakdown) -> None:
+        with self._transaction():
+            self._write_breakdown(call_id, breakdown)
+            self._connection.execute(
+                "UPDATE calls SET interpreted = ?, breakdown_pending = 0 WHERE id = ?",
+                (breakdown.recognized, call_id),
+            )
 
     def save_gaps(self, gaps: Iterable[Gap]) -> None:
         with self._transaction():
@@ -108,10 +158,32 @@ class Database:
                 )
 
     def read_body(self, call_id: str, side: str) -> Any:
-        shape, layout = self._connection.execute(
+        body = self._connection.execute(
             "SELECT shape, layout FROM bodies WHERE call_id = ? AND side = ?", (call_id, side)
         ).fetchone()
+        if body is None:
+            return None
+        shape, layout = body
         return rebuild(shape, json.loads(layout), self._read_blob)
+
+    def find_calls(self, id_prefix: str) -> list[dict[str, Any]]:
+        beyond_any_hexadecimal = id_prefix + "g"
+        return self._rows(
+            "SELECT * FROM calls WHERE id >= ? AND id < ? ORDER BY started_at",
+            (id_prefix, beyond_any_hexadecimal),
+        )
+
+    def read_tool_uses(self, call_id: str) -> list[dict[str, Any]]:
+        return self._rows(
+            "SELECT position, name, tool_use_id AS id FROM tool_uses"
+            " WHERE call_id = ? ORDER BY position",
+            (call_id,),
+        )
+
+    def _rows(self, sql: str, parameters: tuple[Any, ...]) -> list[dict[str, Any]]:
+        cursor = self._connection.execute(sql, parameters)
+        names = [column[0] for column in cursor.description]
+        return [dict(zip(names, row)) for row in cursor]
 
     def _read_blob(self, digest: str) -> bytes:
         (data,) = self._connection.execute(
@@ -122,9 +194,13 @@ class Database:
     def _save_call(self, call: Call) -> None:
         self._connection.execute(
             """
-            INSERT INTO calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO calls (
+                id, agent, kind, method, path, started_at, first_byte_ms, first_token_ms,
+                duration_ms, status, outcome, interpreted, request_headers, response_headers
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (id) DO UPDATE SET
                 first_byte_ms = excluded.first_byte_ms,
+                first_token_ms = excluded.first_token_ms,
                 duration_ms = excluded.duration_ms,
                 status = excluded.status,
                 outcome = excluded.outcome,
@@ -139,6 +215,7 @@ class Database:
                 call.path,
                 call.started_at,
                 call.first_byte_ms,
+                call.first_token_ms,
                 call.duration_ms,
                 call.status,
                 call.outcome,
@@ -146,6 +223,27 @@ class Database:
                 json.dumps(call.request_headers),
                 json.dumps(call.response_headers),
             ),
+        )
+
+    def _write_breakdown(self, call_id: str, breakdown: Breakdown) -> None:
+        values = {
+            "requested_model": breakdown.requested_model,
+            "response_model": breakdown.response_model,
+            "stop_reason": breakdown.stop_reason,
+            "web_search_requests": breakdown.web_search_requests,
+            **asdict(breakdown.tokens),
+        }
+        assignments = ", ".join(f"{column} = :{column}" for column in values)
+        self._connection.execute(
+            f"UPDATE calls SET {assignments} WHERE id = :id", values | {"id": call_id}
+        )
+        self._connection.execute("DELETE FROM tool_uses WHERE call_id = ?", (call_id,))
+        self._connection.executemany(
+            "INSERT INTO tool_uses VALUES (?, ?, ?, ?)",
+            [
+                (call_id, position, tool.name, tool.id)
+                for position, tool in enumerate(breakdown.tool_uses)
+            ],
         )
 
     def _save_body(self, call_id: str, side: str, body: StoredBody) -> None:
@@ -164,8 +262,26 @@ class Database:
                 "INSERT INTO body_blobs VALUES (?, ?, ?)", (call_id, side, digest)
             )
 
-    def _migrate(self) -> None:
+    def _version(self) -> int:
         (version,) = self._connection.execute("PRAGMA user_version").fetchone()
+        return version
+
+    def _require_current_version(self) -> None:
+        version = self._version()
+        if version > len(MIGRATIONS):
+            raise NewerDatabase
+        if version < len(MIGRATIONS):
+            raise OutdatedDatabase
+
+    def _prepare(self) -> None:
+        self._connection.execute("PRAGMA auto_vacuum = INCREMENTAL")
+        self._connection.execute("PRAGMA journal_mode = WAL")
+        self._connection.execute("PRAGMA synchronous = NORMAL")
+        self._connection.execute("PRAGMA foreign_keys = ON")
+        self._migrate()
+
+    def _migrate(self) -> None:
+        version = self._version()
         if version > len(MIGRATIONS):
             raise NewerDatabase
         for number, script in enumerate(MIGRATIONS[version:], start=version + 1):

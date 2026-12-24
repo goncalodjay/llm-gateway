@@ -5,28 +5,33 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 
 1. El agente llama a `http://127.0.0.1:8377/<agente>/<ruta>`.
 2. `proxy` la reenvía al proveedor y devuelve cada fragmento de la respuesta en cuanto llega, mientras guarda una copia en memoria.
-3. Al terminar, la copia pasa a la cola de `recording`. Un hilo propio la interpreta, oculta los secretos y la escribe en SQLite.
+3. Al terminar, la copia pasa a la cola de `recording`. Un hilo propio la interpreta, oculta los secretos, extrae modelo, tokens, tiempos y herramientas pedidas, y la escribe en SQLite.
+
+`llm-gateway show` lee esa base directamente, en solo lectura y aunque el gateway esté parado.
 
 ## Carpetas
 - `src/llm_gateway/cli.py`: comandos. Sin reglas propias.
 - `src/llm_gateway/server.py`: une proxy y registro, y gestiona arranque y parada.
+- `src/llm_gateway/show.py`: busca una llamada por su hash y compone sus datos y sus partes.
 - `src/llm_gateway/config.py`: rutas de archivos y `config.toml`.
 - `src/llm_gateway/proxy/`: servidor y cliente HTTP, y las cabeceras que se reenvían.
 - `src/llm_gateway/recording/`: cola y hilo escritor, interpretación de cada llamada, ocultación de secretos y división del contenido.
-- `src/llm_gateway/formats/`: lectura de los protocolos (SSE, Anthropic Messages, compresión).
+- `src/llm_gateway/formats/`: lectura de los protocolos (SSE, Anthropic Messages, compresión). `breakdown.py` define el resultado común a todos los protocolos.
 - `src/llm_gateway/storage/`: esquema, migraciones y acceso a SQLite.
 - `tests/`: refleja `src/llm_gateway/`. `tests/support/` tiene el proveedor local y el arranque del gateway real.
 
 ## Dependencias
-- `cli` -> `server` -> `proxy` y `recording`.
+- `cli` -> `server` -> `proxy` y `recording`. `cli` -> `show` -> `storage` y `formats`.
 - `proxy` -> `recording` (le entrega las llamadas) y `formats` (qué compresiones se saben leer).
-- `recording` -> `formats` y `storage`. `storage` usa los tipos de `recording` (`call`, `content`).
+- `recording` -> `formats` y `storage`. `storage` usa los tipos de `recording` (`call`, `content`) y de `formats` (`breakdown`).
 - `formats`, `recording/secrets.py` y `recording/content.py` son lógica pura: no importan aiohttp ni sqlite3.
 - Sistemas externos: el proveedor (`https://api.anthropic.com`, desde `proxy/app.py`) y el archivo SQLite (desde `storage/database.py`).
 
 ## Convenciones
 - Un fallo de registro nunca llega al agente: se anota en `recording_gaps` con su motivo (`storage_error`, `interpretation_error`, `queue_full`).
 - Lo desconocido es `NULL`, nunca 0.
+- Las categorías de tokens no se solapan, salvo `thinking_tokens`, que ya está dentro de `output_tokens` y no se suma.
+- `interpreted = 0` significa que no se reconoció el formato de la petición o de la respuesta.
 - `UnredactedExchange` contiene los datos originales, con secretos, y solo vive en memoria. `Call` y `StoredBody` ya no los tienen y son lo único que recibe `storage`.
 - El log no incluye mensajes de excepciones no controladas, porque pueden citar cabeceras o contenido.
 - Fechas en milisegundos UTC. Mensajes para el usuario en español; código en inglés.
@@ -45,3 +50,7 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 - **A7. No se reintenta ni se siguen redirecciones.** Los agentes ya lo hacen; duplicarlo multiplicaría las llamadas. aiohttp repite por su cuenta los GET y solo se puede impedir con el atributo privado `_retry_connection`; una prueba avisa si deja de funcionar.
 - **A8. `Expect` no se reenvía.** El gateway ya tiene el cuerpo completo; esperar el permiso del proveedor podría dejar la llamada bloqueada.
 - **A9. La parada reparte los 10 s en dos.** aiohttp espera su `shutdown_timeout` dos veces, antes y después de avisar a la llamada.
+- **A10. El desglose parte del contenido guardado, sin secretos.** Así las llamadas nuevas y las de versiones anteriores usan el mismo código. Los tiempos y si el recuento de salida es definitivo solo se conocen al recibir la llamada.
+- **A11. Las partes no se guardan, se derivan al leer.** Guardarlas duplicaría el contenido.
+- **A12. Las llamadas de versiones anteriores se desglosan en el hilo de registro cuando no hay nada nuevo que guardar.** `calls.breakdown_pending` marca las que faltan, de modo que una interrupción continúa donde quedó.
+- **A13. El primer token se busca después, con la hora de llegada de cada fragmento.** Interpretar los eventos mientras se reenvían retrasaría al agente.

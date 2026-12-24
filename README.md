@@ -13,6 +13,15 @@ ANTHROPIC_BASE_URL=http://127.0.0.1:8377/claude claude
 
 Claude Code conserva su inicio de sesión habitual. Mientras use el gateway, desactiva Remote Control.
 
+## Ver una llamada
+
+```sh
+uv run llm-gateway show 3fa9c1d2
+uv run llm-gateway show 3fa9c1d2 --part tools
+```
+
+Basta con los primeros 4 caracteres del hash. Sin `--part` muestra modelo, tokens, tiempos, herramientas pedidas y el tamaño de cada parte. Las partes son `system`, `messages`, `tools`, `response`, `thinking` y `params`. Un dato que el proveedor no informó aparece como `null`.
+
 ## Configuración
 
 Es opcional, en `~/.config/llm-gateway/config.toml`:

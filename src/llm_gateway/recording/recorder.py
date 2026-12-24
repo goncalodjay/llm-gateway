@@ -4,13 +4,15 @@ import sqlite3
 import threading
 from pathlib import Path
 
+from llm_gateway.formats.breakdown import Breakdown
 from llm_gateway.recording.call import Call, UnredactedExchange, Gap
-from llm_gateway.recording.interpret import complete_call, outcome_of
+from llm_gateway.recording.interpret import break_down_saved, complete_call, outcome_of
 from llm_gateway.recording.secrets import redact_headers
 from llm_gateway.storage.database import Database
 
 QUEUE_LIMIT_BYTES = 256 * 1024 * 1024
-GAP_RETRY_SECONDS = 1
+RETRY_SECONDS = 1
+PREVIOUS_CALLS_BATCH = 10
 
 log = logging.getLogger(__name__)
 
@@ -24,6 +26,7 @@ class Recorder:
         self._size_lock = threading.Lock()
         self._database: Database | None = None
         self._recovered_previous_run = False
+        self._previous_calls_pending = True
         self._gaps: list[Gap] = []
         self._failing = False
         self._thread = threading.Thread(target=self._run, name="recorder", daemon=True)
@@ -56,9 +59,9 @@ class Recorder:
         self._attempt(self._open_database)
         while True:
             try:
-                item = self._queue.get(timeout=GAP_RETRY_SECONDS if self._gaps else None)
+                item = self._queue.get(timeout=self._seconds_until_pending_work())
             except queue.Empty:
-                self._attempt(self._save_gaps)
+                self._do_pending_work()
                 continue
             if item is None:
                 break
@@ -69,6 +72,35 @@ class Recorder:
             log.error("Quedaron %d llamadas sin registrar y sin anotar", len(self._gaps))
         if self._database is not None:
             self._database.close()
+
+    def _seconds_until_pending_work(self) -> float | None:
+        if self._gaps or (self._previous_calls_pending and self._failing):
+            return RETRY_SECONDS
+        return 0 if self._previous_calls_pending else None
+
+    def _do_pending_work(self) -> None:
+        if self._gaps and not self._attempt(self._save_gaps):
+            return
+        if self._previous_calls_pending:
+            self._attempt(self._break_down_previous_calls)
+
+    def _break_down_previous_calls(self) -> None:
+        database = self._open_database()
+        pending = database.calls_without_breakdown(PREVIOUS_CALLS_BATCH)
+        for call_id, was_interpreted in pending:
+            try:
+                breakdown = break_down_saved(
+                    database.read_body(call_id, "request"),
+                    database.read_body(call_id, "response"),
+                    was_interpreted=was_interpreted,
+                )
+            except sqlite3.Error:
+                raise
+            except Exception as error:
+                log.error("No se pudo desglosar la llamada %s: %s", call_id, type(error).__name__)
+                breakdown = Breakdown(recognized=False)
+            database.save_breakdown(call_id, breakdown)
+        self._previous_calls_pending = bool(pending)
 
     def _process(self, item: Call | UnredactedExchange | Gap) -> None:
         if isinstance(item, Gap):
