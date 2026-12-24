@@ -5,7 +5,7 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 
 1. El agente llama a `http://127.0.0.1:8377/<agente>/<ruta>`.
 2. `proxy` la reenvía al proveedor y devuelve cada fragmento de la respuesta en cuanto llega, mientras guarda una copia en memoria.
-3. Al terminar, la copia pasa a la cola de `recording`. Un hilo propio la interpreta, oculta los secretos, extrae modelo, tokens, tiempos y herramientas pedidas, y la escribe en SQLite.
+3. Al terminar, la copia pasa a la cola de `recording`. Un hilo propio la interpreta, oculta los secretos, extrae modelo, tokens, tiempos y herramientas pedidas, calcula su coste y la escribe en SQLite.
 
 `llm-gateway show` lee esa base directamente, en solo lectura y aunque el gateway esté parado.
 
@@ -17,20 +17,26 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 - `src/llm_gateway/proxy/`: servidor y cliente HTTP, y las cabeceras que se reenvían.
 - `src/llm_gateway/recording/`: cola y hilo escritor, interpretación de cada llamada, ocultación de secretos y división del contenido.
 - `src/llm_gateway/formats/`: lectura de los protocolos (SSE, Anthropic Messages, compresión). `breakdown.py` define el resultado común a todos los protocolos.
+- `src/llm_gateway/pricing/`: tarifas (`rates.toml` es la copia inicial), coste de cada llamada y gasto real del mes.
+- `src/llm_gateway/reprice.py`: pone precio a las llamadas que no tenían tarifa.
 - `src/llm_gateway/storage/`: esquema, migraciones y acceso a SQLite.
 - `tests/`: refleja `src/llm_gateway/`. `tests/support/` tiene el proveedor local y el arranque del gateway real.
 
 ## Dependencias
-- `cli` -> `server` -> `proxy` y `recording`. `cli` -> `show` -> `storage` y `formats`.
+- `cli` -> `server` -> `proxy` y `recording`. `cli` -> `show` y `reprice` -> `storage`, `formats` y `pricing`.
 - `proxy` -> `recording` (le entrega las llamadas) y `formats` (qué compresiones se saben leer).
 - `recording` -> `formats` y `storage`. `storage` usa los tipos de `recording` (`call`, `content`) y de `formats` (`breakdown`).
-- `formats`, `recording/secrets.py` y `recording/content.py` son lógica pura: no importan aiohttp ni sqlite3.
+- `recording`, `storage` y `config` -> `pricing` -> `formats`.
+- `formats`, `pricing` (salvo `rates_file.py`, que lee el archivo), `recording/secrets.py` y `recording/content.py` son lógica pura: no importan aiohttp ni sqlite3.
 - Sistemas externos: el proveedor (`https://api.anthropic.com`, desde `proxy/app.py`) y el archivo SQLite (desde `storage/database.py`).
 
 ## Convenciones
 - Un fallo de registro nunca llega al agente: se anota en `recording_gaps` con su motivo (`storage_error`, `interpretation_error`, `queue_full`).
 - Lo desconocido es `NULL`, nunca 0.
 - Las categorías de tokens no se solapan, salvo `thinking_tokens`, que ya está dentro de `output_tokens` y no se suma.
+- El coste equivalente de API (`cost_picousd`) y el gasto real (`pricing/spend.py`) nunca se suman. Un coste desconocido es `NULL` con su motivo en `cost_missing`; 0 solo significa gratis.
+- Los decimales de los TOML del usuario se leen con `exact_decimal`: `Decimal` a secas lanza un error que `tomllib` no convierte en `ValueError`.
+- Una categoría de caché que el proveedor no informa no impide calcular el coste; la entrada o la salida, sí.
 - `interpreted = 0` significa que no se reconoció el formato de la petición o de la respuesta.
 - `UnredactedExchange` contiene los datos originales, con secretos, y solo vive en memoria. `Call` y `StoredBody` ya no los tienen y son lo único que recibe `storage`.
 - El log no incluye mensajes de excepciones no controladas, porque pueden citar cabeceras o contenido.
@@ -53,6 +59,9 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 - **A9. La parada reparte los 10 s en dos.** aiohttp espera su `shutdown_timeout` dos veces, antes y después de avisar a la llamada.
 - **A10. El desglose parte del contenido guardado, sin secretos.** Así las llamadas nuevas y las de versiones anteriores usan el mismo código. Los tiempos y si el recuento de salida es definitivo solo se conocen al recibir la llamada.
 - **A11. Las partes no se guardan, se derivan al leer.** Guardarlas duplicaría el contenido.
-- **A12. Las llamadas de versiones anteriores se desglosan en el hilo de registro cuando no hay nada nuevo que guardar.** `calls.breakdown_pending` marca las que faltan, de modo que una interrupción continúa donde quedó.
+- **A12. Las llamadas de versiones anteriores se desglosan en el hilo de registro cuando no hay nada nuevo que guardar.** `calls.breakdown_pending` marca las que faltan, de modo que una interrupción continúa donde quedó: 1 si nunca se desglosaron y 2 si solo hay que completarlas. En las segundas, una salida desconocida sigue siéndolo; en las primeras se da por definitiva si el mensaje tiene `stop_reason`.
 - **A13. El primer token se busca después, con la hora de llegada de cada fragmento.** Interpretar los eventos mientras se reenvían retrasaría al agente.
 - **A14. Los recuentos de salida de un stream solo se toman de `message_delta`.** Los de `message_start` son provisionales y se descartan en cuanto llega el uso final, para que un 0 provisional no parezca un dato definitivo.
+- **A15. El dinero se guarda en picodólares enteros.** Las sumas son exactas. La tarifa se convierte a picodólares por token una sola vez, ya con el modo rápido y el recargo de EE. UU. aplicados, y se guarda con la llamada; el coste es exactamente la suma de sus categorías por esa tarifa.
+- **A16. Un coste calculado no se vuelve a escribir.** Cambiar las tarifas solo afecta a llamadas nuevas, y `reprice` solo toca las que tienen `cost_missing = 'no_rate'`.
+- **A17. Las tarifas se leen del archivo del usuario en el hilo de registro.** Si no son válidas, el gateway sigue con las últimas buenas o con las del paquete y lo anota en el log. Una suscripción mal escrita en `config.toml` sí impide arrancar, como el resto de esa configuración.

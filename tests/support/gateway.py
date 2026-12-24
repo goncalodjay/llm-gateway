@@ -31,6 +31,7 @@ class Gateway:
         self.state = home / "state" / "llm-gateway"
         self.database_file = self.data / "gateway.db"
         self.config_file = home / "config" / "llm-gateway" / "config.toml"
+        self.rates_file = home / "config" / "llm-gateway" / "rates.toml"
         self.config_file.parent.mkdir(parents=True, exist_ok=True)
         self.config_file.write_text(f'[agents.claude]\nupstream = "{upstream}"\n')
         self.process: subprocess.Popen[str] | None = None
@@ -44,9 +45,12 @@ class Gateway:
         )
 
     async def show(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        return await self.run("show", *arguments)
+
+    async def run(self, *arguments: str) -> subprocess.CompletedProcess[str]:
         return await asyncio.to_thread(
             subprocess.run,
-            self._command("show", *arguments),
+            self._command(*arguments),
             env=self._environment(),
             capture_output=True,
             text=True,
@@ -92,7 +96,7 @@ class Gateway:
         self.process = None
 
     def query(self, sql: str) -> list[dict[str, Any]]:
-        connection = sqlite3.connect(self.database_file)
+        connection = sqlite3.connect(f"{self.database_file.as_uri()}?mode=rw", uri=True)
         connection.row_factory = sqlite3.Row
         try:
             return [dict(row) for row in connection.execute(sql)]

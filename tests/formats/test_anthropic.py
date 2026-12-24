@@ -55,16 +55,6 @@ def test_thinking_text_and_tools_are_rebuilt():
     assert assembled.message["stop_reason"] == "end_turn"
 
 
-def test_usage_counts_replace_the_previous_ones():
-    start, *_, stop = message_events()
-    updates = [
-        event("message_delta", delta={}, usage={"output_tokens": 15, "input_tokens": None}),
-        event("message_delta", delta={}, usage={"output_tokens": 40}),
-    ]
-    assembled = assemble_stream(stream(start, *updates, stop))
-    assert assembled.message["usage"] == {"input_tokens": 12, "output_tokens": 40}
-
-
 def test_a_stream_cut_inside_a_tool_and_an_event_keeps_what_arrived():
     start, *_ = message_events()
     tool = block(

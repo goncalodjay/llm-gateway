@@ -8,6 +8,7 @@ from typing import Any
 
 from llm_gateway.formats.anthropic import content_parts
 from llm_gateway.formats.breakdown import PART_NAMES, Tokens
+from llm_gateway.pricing.cost import as_usd
 from llm_gateway.storage.database import DamagedContent, Database, NewerDatabase, OutdatedDatabase
 
 SHORTEST_PREFIX = 4
@@ -23,7 +24,7 @@ def show_call(database_file: Path, id_prefix: str, part: str | None) -> Any:
     if not database_file.exists() or not HASH_DIGITS.issuperset(id_prefix):
         raise _no_such_call(id_prefix)
     try:
-        with closing(Database(database_file, read_only=True)) as database:
+        with closing(Database(database_file, access="read")) as database:
             call = _only_match(database.find_calls(id_prefix), id_prefix)
             parts = content_parts(
                 database.read_body(call["id"], "request"),
@@ -80,6 +81,11 @@ def _summary(
         "times": {name: call[name] for name in TIMES},
         "tokens": tokens | {"input_total": Tokens(**tokens).input_total},
         "web_search_requests": call["web_search_requests"],
+        "cost": {
+            "usd": None if call["cost_picousd"] is None else as_usd(call["cost_picousd"]),
+            "missing": call["cost_missing"],
+            "applied_rate": json.loads(call["applied_rate"] or "null"),
+        },
         "tool_uses": tool_uses,
         "part_bytes": {name: _size(parts.get(name)) for name in PART_NAMES},
     }

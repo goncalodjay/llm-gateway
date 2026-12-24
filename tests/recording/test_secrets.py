@@ -49,9 +49,6 @@ def test_a_secret_after_an_escaped_character_is_replaced(secret, before):
     quoted = json.dumps(before + secret)
     assert secret not in redact_text(quoted)
     assert secret not in redact_text(json.dumps(quoted))
-
-
-def test_an_assignment_after_an_escaped_line_break_is_replaced():
     env_file = json.dumps("DEBUG=1\nAPI_KEY=supersecreto99")
     assert redact_text(env_file) == json.dumps(f"DEBUG=1\nAPI_KEY={REDACTED}")
 

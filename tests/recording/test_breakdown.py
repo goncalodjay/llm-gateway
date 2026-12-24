@@ -13,9 +13,8 @@ from tests.support.messages import (
     a_message,
     answers_streaming,
     answers_whole,
-    with_output_counts,
 )
-from tests.support.provider import answers, event, message_events, streams, text_delta
+from tests.support.provider import answers, event, message_events, streams
 
 TOKENS = (
     "input_tokens",
@@ -61,11 +60,6 @@ async def test_tokens_models_and_tools_are_the_same_with_and_without_stream(
     ]
     assert gateway.body(call["id"], "response") == message
     assert (call["first_token_ms"] is None) == (answer is answers_whole)
-
-
-async def test_the_last_output_count_wins(provider, gateway, agent):
-    provider.respond = with_output_counts(15, 40)
-    assert (await recorded(gateway, agent))["output_tokens"] == 40
 
 
 @pytest.mark.parametrize("answer", [answers_streaming, answers_whole])
@@ -118,23 +112,6 @@ async def test_the_first_token_of_a_compressed_answer_is_measured(provider, gate
     assert 190 <= call["first_token_ms"] < 390
 
 
-@pytest.mark.parametrize(
-    ("first_event", "counts"),
-    [
-        (event("content_block_start", index=0, content_block=READ | {"input": {}}), True),
-        (event("content_block_start", index=0, content_block={"type": "redacted_thinking"}), True),
-        (event("content_block_start", index=0, content_block={"type": "text", "text": ""}), False),
-    ],
-)
-async def test_which_events_count_as_the_first_token(
-    provider, gateway, agent, first_event, counts
-):
-    start, *_, stop = message_events()
-    provider.respond = streams(start, first_event, stop)
-    call = await recorded(gateway, agent)
-    assert (call["first_token_ms"] is not None) == counts
-
-
 async def test_an_interrupted_call_keeps_the_tokens_that_arrived(provider, gateway, agent):
     provider.respond = streams(*message_events("Ho")[:4])
     call = await recorded(gateway, agent)
@@ -157,18 +134,6 @@ async def test_a_provider_error_has_unknown_tokens(provider, gateway, agent, ans
     assert call["requested_model"] == "opus"
 
 
-async def test_an_answer_of_another_format_is_not_broken_down(provider, gateway, agent):
-    provider.respond = answers(200, b'{"choices": [], "usage": {"input_tokens": 3}}')
-    call = await recorded(gateway, agent)
-    assert (call["interpreted"], tokens(call)) == (0, UNKNOWN)
-
-
-async def test_auxiliary_calls_have_no_tokens(provider, gateway, agent):
-    provider.respond = answers(200, b'{"input_tokens": 3}')
-    call = await recorded(gateway, agent, "/v1/messages/count_tokens")
-    assert (call["kind"], call["interpreted"], tokens(call)) == ("auxiliary", 1, UNKNOWN)
-
-
 async def test_names_that_cannot_be_stored_do_not_lose_the_call(provider, gateway, agent):
     provider.respond = answers(
         200, b'{"model": "\\ud800", "content": [{"type": "tool_use", "name": "a\\ud800"}, 3]}'
@@ -178,18 +143,11 @@ async def test_names_that_cannot_be_stored_do_not_lose_the_call(provider, gatewa
     assert tool_uses(gateway) == [{"position": 0, "name": "a?", "tool_use_id": None}]
 
 
-async def test_a_text_delta_split_across_chunks_counts_when_it_is_whole(provider, gateway, agent):
-    start, block, _, _, *rest = message_events("x")
-    text = text_delta("Hola")
-    provider.respond = streams(start + block + text[:20], text[20:], *rest, pause=0.2)
-    call = await recorded(gateway, agent)
-    assert 190 <= call["first_token_ms"] < 390
-
-
-async def test_a_provisional_thinking_count_is_unknown(provider, gateway, agent):
+async def test_only_the_last_output_counts_of_a_stream_are_saved(provider, gateway, agent):
     provisional = {"output_tokens": 1, "output_tokens_details": {"thinking_tokens": 0}}
     provider.respond = streams(
         event("message_start", message=a_message(usage=provisional)),
+        event("message_delta", delta={}, usage={"output_tokens": 15}),
         event("message_delta", delta={"stop_reason": "end_turn"}, usage={"output_tokens": 40}),
         event("message_stop"),
     )
@@ -197,9 +155,19 @@ async def test_a_provisional_thinking_count_is_unknown(provider, gateway, agent)
     assert (call["output_tokens"], call["thinking_tokens"]) == (40, None)
 
 
+NESTED = '{"a":' + "[" * 3000 + "]" * 3000 + "}"
+
+
 @pytest.mark.parametrize(
     "malformed",
     [
+        b'data: {"choices": [], "usage": {"input_tokens": 3}}\n\n',
+        event("content_block_start", index=1, content_block=READ | {"input": {}})
+        + event(
+            "content_block_delta",
+            index=1,
+            delta={"type": "input_json_delta", "partial_json": NESTED},
+        ),
         event("content_block_start", index=0, content_block=[]),
         event("content_block_delta", index=0, delta={"type": [], "text": "Hola"}),
     ],

@@ -37,4 +37,6 @@ class Breakdown:
     stop_reason: str | None = None
     tokens: Tokens = field(default_factory=Tokens)
     web_search_requests: int | None = None
+    speed: str | None = None
+    inference_geo: str | None = None
     tool_uses: tuple[ToolUse, ...] = ()

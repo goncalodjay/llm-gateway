@@ -7,6 +7,7 @@ import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
+from llm_gateway.pricing.cost import Cost
 from llm_gateway.recording.call import Call, UnredactedExchange
 from llm_gateway.recording.interpret import break_down_saved, complete_call
 from llm_gateway.storage.database import Database
@@ -111,6 +112,7 @@ def test_breaking_down_a_call_again_leaves_the_same_data(usage, content, repetit
     )
     with TemporaryDirectory() as directory:
         with closing(Database(Path(directory) / "gateway.db")) as database:
+            call.cost = Cost(missing="no_rate")
             database.save_started(call)
             database.save_finished(call, bodies)
 
@@ -123,8 +125,9 @@ def test_breaking_down_a_call_again_leaves_the_same_data(usage, content, repetit
                     database.read_body(call.id, "request"),
                     database.read_body(call.id, "response"),
                     was_interpreted=True,
+                    output_known=None,
                 )
-                database.save_breakdown(call.id, again)
+                database.save_breakdown(call.id, again, Cost(missing="no_rate"))
                 assert saved() == once
             assert [tool["name"] for tool in once[1]] == [
                 block["name"] for block in content if block["type"] == "tool_use"
