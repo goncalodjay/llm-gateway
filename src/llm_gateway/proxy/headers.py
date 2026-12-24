@@ -20,7 +20,7 @@ _HOP_BY_HOP = frozenset(
 
 
 def request_headers(headers: CIMultiDictProxy[str]) -> CIMultiDict[str]:
-    forwarded = _end_to_end(headers, also_dropped=("host", "content-length"))
+    forwarded = _end_to_end(headers, also_dropped=("host", "content-length", "expect"))
     accepted = forwarded.popall("Accept-Encoding", None)
     if accepted is not None:
         forwarded["Accept-Encoding"] = _readable_encodings(accepted)

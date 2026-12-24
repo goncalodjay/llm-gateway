@@ -34,6 +34,7 @@ upstream = "https://api.anthropic.com"
 
 ```sh
 uv run pytest
+uv run pytest -m property
 ```
 
 La estructura y las decisiones están en [ARCHITECTURE.md](ARCHITECTURE.md).

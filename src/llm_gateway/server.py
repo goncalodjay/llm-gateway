@@ -8,6 +8,7 @@ from llm_gateway.proxy.app import HEADER_LIMIT_BYTES, create_app
 from llm_gateway.recording.recorder import Recorder
 
 SHUTDOWN_SECONDS = 10
+TIMES_AIOHTTP_WAITS_ITS_TIMEOUT = 2
 
 
 async def serve(port: int, upstreams: dict[str, str], paths: Paths) -> None:
@@ -19,7 +20,7 @@ async def serve(port: int, upstreams: dict[str, str], paths: Paths) -> None:
         handler_cancellation=True,
         max_field_size=HEADER_LIMIT_BYTES,
         max_line_size=HEADER_LIMIT_BYTES,
-        shutdown_timeout=SHUTDOWN_SECONDS,
+        shutdown_timeout=SHUTDOWN_SECONDS / TIMES_AIOHTTP_WAITS_ITS_TIMEOUT,
     )
     stop = asyncio.Event()
     for signal_number in (signal.SIGTERM, signal.SIGINT):

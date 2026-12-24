@@ -21,9 +21,9 @@ def assemble_stream(stream: str) -> AssembledMessage:
     try:
         for data in complete_event_data(stream):
             assembler.receive(json.loads(data))
+        return assembler.result()
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise UnknownFormat from error
-    return assembler.result()
 
 
 class _Assembler:

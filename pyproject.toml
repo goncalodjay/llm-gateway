@@ -20,10 +20,13 @@ testpaths = ["tests"]
 pythonpath = ["."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-addopts = "-p no:cacheprovider"
+addopts = "-p no:cacheprovider -m 'not property'"
+markers = ["property: miles de entradas generadas; se ejecutan aparte con -m property"]
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.177.3",
+    "mutmut>=3.10.0",
     "pytest>=9.2.0",
     "pytest-aiohttp>=1.1.1",
 ]

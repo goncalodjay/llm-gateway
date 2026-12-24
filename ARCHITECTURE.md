@@ -32,7 +32,8 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 - Fechas en milisegundos UTC. Mensajes para el usuario en español; código en inglés.
 - Archivos con permisos 0600 y directorios 0700.
 - El esquema solo cambia añadiendo una migración al final de `MIGRATIONS`.
-- `uv run pytest` arranca el gateway como proceso real contra un proveedor local, con archivos temporales.
+- `uv run pytest` arranca el gateway como proceso real contra un proveedor local, con archivos temporales. `uv run pytest -m property` ejecuta aparte las propiedades críticas con entradas generadas.
+- Las expresiones de `recording/secrets.py` retienen el GIL: deben tardar un tiempo lineal con cualquier texto, o frenan también el reenvío.
 
 ## Decisiones
 - **A1. aiohttp como servidor y cliente.** Cubre HTTP, streaming y WebSocket con una sola biblioteca, y permite reenviar los bytes sin interpretarlos.
@@ -40,5 +41,7 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 - **A3. Se guarda el mensaje recompuesto, no los eventos.** Un secreto partido entre dos eventos solo se detecta con el texto unido.
 - **A4. Contenido en bloques por hash.** Cada llamada repite todo el historial; guardar por separado cada mensaje, herramienta y bloque de sistema evita copias. El hash se calcula después de ocultar los secretos.
 - **A5. `accept-encoding` se limita a gzip, deflate y zstd.** Son las que la biblioteca estándar sabe leer para la copia; el agente recibe los bytes originales.
-- **A6. Solo se atienden peticiones con `Host` local.** Evita que una web abierta en el navegador use el gateway mediante DNS rebinding.
-- **A7. No se reintenta ni se siguen redirecciones.** Los agentes ya lo hacen; duplicarlo multiplicaría las llamadas.
+- **A6. Solo se atienden peticiones con `Host` local y que no vengan de una web.** El `Host` evita el DNS rebinding; rechazar `Origin` y `Sec-Fetch-Site` evita que una página abierta en el navegador llame directamente a 127.0.0.1. Una futura web necesitará una excepción explícita.
+- **A7. No se reintenta ni se siguen redirecciones.** Los agentes ya lo hacen; duplicarlo multiplicaría las llamadas. aiohttp repite por su cuenta los GET y solo se puede impedir con el atributo privado `_retry_connection`; una prueba avisa si deja de funcionar.
+- **A8. `Expect` no se reenvía.** El gateway ya tiene el cuerpo completo; esperar el permiso del proveedor podría dejar la llamada bloqueada.
+- **A9. La parada reparte los 10 s en dos.** aiohttp espera su `shutdown_timeout` dos veces, antes y después de avisar a la llamada.

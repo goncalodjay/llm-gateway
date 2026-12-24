@@ -5,13 +5,15 @@ from urllib.parse import unquote_plus
 
 REDACTED = "[REDACTED]"
 
+_AFTER_ESCAPE = r"(?<=\\[nrtbf])|(?<=\\u[0-9a-fA-F]{4})|(?<=%[0-9a-fA-F]{2})"
+
 _PRIVATE_KEY = re.compile(
     r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----"
     r"(?:(?:(?!-----BEGIN ).)*?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|[A-Za-z0-9+/=\\\s]*)",
     re.DOTALL,
 )
 _PREFIXED_KEY = re.compile(
-    r"(?<![A-Za-z0-9])(?:"
+    rf"(?:(?<![A-Za-z0-9])|{_AFTER_ESCAPE})(?:"
     r"sk-[A-Za-z0-9_-]{20,}"
     r"|gh[pos]_[A-Za-z0-9]{30,}"
     r"|github_pat_[A-Za-z0-9_]{30,}"
@@ -25,7 +27,8 @@ _JWT = re.compile(r"eyJ[A-Za-z0-9_-]{5,1024}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5
 _BEARER = re.compile(r"(?<=Bearer )[A-Za-z0-9._~+/=-]{8,}")
 _URL_PASSWORD = re.compile(r"(?<=://)([^\s/:@]{0,256}:)[^\s/@]{1,512}(?=@)")
 _ASSIGNMENT = re.compile(
-    r"\b([A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)\\*[\"']?\s{0,8}[:=]\s{0,8})"
+    rf"(?:\b|{_AFTER_ESCAPE})"
+    r"([A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)\\*[\"']?\s{0,8}[:=]\s{0,8})"
     r"(?:(\\*[\"'])((?:(?!\2)[^\r\n]){8,}?)(?=\2|[\r\n]|\Z)|[^\s\"'`,;\\]{8,})"
 )
 

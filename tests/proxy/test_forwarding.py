@@ -13,6 +13,16 @@ from tests.support.provider import answers, message_events, streams, text_delta
 MESSAGES = "/claude/v1/messages?beta=true"
 
 
+async def raw_request(gateway, request_line, headers="", body=b"") -> bytes:
+    reader, writer = await asyncio.open_connection("127.0.0.1", gateway.port)
+    head = f"{request_line}\r\nHost: 127.0.0.1:{gateway.port}\r\nConnection: close\r\n{headers}\r\n"
+    writer.write(head.encode() + body)
+    try:
+        return await asyncio.wait_for(reader.read(), timeout=5)
+    finally:
+        writer.close()
+
+
 async def test_each_event_reaches_the_agent_as_soon_as_it_is_emitted(provider, gateway, agent):
     events = message_events("uno")[:3]
     provider.respond = streams(*events, pause=0.2)
@@ -56,14 +66,7 @@ async def test_the_request_reaches_the_provider_unchanged(provider, gateway, age
 
 
 async def test_no_headers_are_added_to_a_minimal_request(provider, gateway):
-    reader, writer = await asyncio.open_connection("127.0.0.1", gateway.port)
-    writer.write(
-        f"GET /claude/v1/models HTTP/1.1\r\nHost: 127.0.0.1:{gateway.port}\r\n"
-        "Connection: close\r\n\r\n".encode()
-    )
-    await reader.read()
-    writer.close()
-
+    await raw_request(gateway, "GET /claude/v1/models HTTP/1.1")
     assert set(provider.received[0].headers) == {"host"}
 
 
@@ -210,6 +213,54 @@ async def test_only_local_hosts_are_served(provider, gateway, agent):
         assert response.status == 200
         assert set(await response.json()) == {"status", "version"}
     assert provider.received == []
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": "https://evil.example"},
+        {"Origin": "null"},
+        {"Sec-Fetch-Site": "cross-site"},
+        {"Sec-Fetch-Site": "same-site"},
+    ],
+)
+async def test_a_website_open_in_the_browser_is_rejected(provider, gateway, agent, headers):
+    async with agent.post(gateway.url + MESSAGES, data=b"{}", headers=headers) as response:
+        assert response.status == 403
+    assert provider.received == []
+
+
+@pytest.mark.parametrize("target", ["http://127.0.0.1:{port}/claude/v1/x", "/%63laude/v1/x"])
+async def test_an_address_that_hides_the_agent_is_rejected(provider, gateway, target):
+    answer = await raw_request(gateway, f"GET {target.format(port=gateway.port)} HTTP/1.1")
+    assert answer.startswith(b"HTTP/1.1 400 ")
+    assert provider.received == []
+
+
+async def test_a_dropped_connection_is_not_retried(provider, gateway, agent):
+    async with agent.get(gateway.url + "/claude/v1/models") as response:
+        await response.read()
+
+    async def drop(request):
+        request.transport.abort()
+        return aiohttp.web.Response()
+
+    provider.respond = drop
+    async with agent.get(gateway.url + "/claude/v1/models") as response:
+        assert response.status == 502
+    assert len(provider.received) == 2
+
+
+async def test_the_body_is_sent_without_waiting_for_the_provider_to_ask_for_it(provider, gateway):
+    await raw_request(
+        gateway,
+        "POST /claude/v1/messages HTTP/1.1",
+        "Expect: 100-continue\r\nContent-Length: 2\r\n",
+        b"{}",
+    )
+    (request,) = provider.received
+    assert request.body == b"{}"
+    assert "expect" not in request.headers
 
 
 async def test_an_unknown_agent_is_not_found(provider, gateway, agent):

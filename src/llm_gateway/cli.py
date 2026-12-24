@@ -17,9 +17,16 @@ def main() -> int:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     serve_command = commands.add_parser("serve", help="arranca el gateway")
-    serve_command.add_argument("--port", type=int, help="puerto local (por defecto 8377)")
+    serve_command.add_argument("--port", type=_port, help="puerto local (por defecto 8377)")
     arguments = parser.parse_args()
     return _serve(arguments.port)
+
+
+def _port(text: str) -> int:
+    port = int(text)
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError("debe ser un número entre 1 y 65535")
+    return port
 
 
 def _serve(requested_port: int | None) -> int:
@@ -37,9 +44,7 @@ def _serve(requested_port: int | None) -> int:
     except OSError as error:
         if error.errno == errno.EADDRINUSE:
             return _fail(f"El puerto {port} ya está en uso")
-        raise
-    except OverflowError:
-        return _fail(f"El puerto {port} no es válido")
+        return _fail(f"No se pudo escuchar en el puerto {port}: {error.strerror}")
     return 0
 
 

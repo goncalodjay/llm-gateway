@@ -41,11 +41,16 @@ def _only_local_hosts(port: int):
 
     @web.middleware
     async def middleware(request: web.Request, handler) -> web.StreamResponse:
-        if request.headers.get("Host", "").lower() not in allowed:
+        if request.headers.get("Host", "").lower() not in allowed or _sent_by_a_website(request):
             return _error(403, "permission_error", "llm-gateway: solo se admiten llamadas locales")
         return await handler(request)
 
     return middleware
+
+
+def _sent_by_a_website(request: web.Request) -> bool:
+    fetch_site = request.headers.get("Sec-Fetch-Site", "none").lower()
+    return "Origin" in request.headers or fetch_site != "none"
 
 
 @contextlib.asynccontextmanager
@@ -59,6 +64,7 @@ async def _client_session(app: web.Application) -> AsyncIterator[None]:
         skip_auto_headers=HEADERS_AIOHTTP_WOULD_ADD,
         timeout=aiohttp.ClientTimeout(total=None, sock_connect=CONNECT_SECONDS, sock_read=None),
     ) as session:
+        session._retry_connection = False
         app[_SESSION] = session
         yield
 
@@ -85,6 +91,9 @@ async def _forward(request: web.Request) -> web.StreamResponse:
     upstream = request.app[_UPSTREAMS].get(agent)
     if upstream is None:
         return _error(404, "not_found_error", "llm-gateway: agente desconocido")
+
+    if not request.raw_path.startswith(f"/{agent}"):
+        return _error(400, "invalid_request_error", "llm-gateway: ruta no válida")
 
     route = request.raw_path.removeprefix(f"/{agent}")
     body = await request.read()

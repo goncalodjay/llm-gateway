@@ -7,7 +7,7 @@ from pathlib import Path
 from llm_gateway.recording.call import Call, UnredactedExchange, Gap
 from llm_gateway.recording.interpret import complete_call, outcome_of
 from llm_gateway.recording.secrets import redact_headers
-from llm_gateway.storage.database import Database, NewerDatabase
+from llm_gateway.storage.database import Database
 
 QUEUE_LIMIT_BYTES = 256 * 1024 * 1024
 GAP_RETRY_SECONDS = 1
@@ -84,7 +84,10 @@ class Recorder:
         call = exchange.call
         bodies = {}
         try:
-            bodies = complete_call(exchange)
+            interpretation = complete_call(exchange)
+            bodies = interpretation.bodies
+            if interpretation.content_lost:
+                self._gaps.append(Gap(call.agent, "interpretation_error", call.id))
         except Exception as error:
             log.error("No se pudo interpretar la llamada %s: %s", call.id, type(error).__name__)
             call.response_headers = redact_headers(exchange.response_headers)
@@ -111,9 +114,12 @@ class Recorder:
     def _attempt(self, action) -> bool:
         try:
             action()
-        except (sqlite3.Error, OSError, NewerDatabase) as error:
+        except Exception as error:
             if not self._failing:
-                log.error("El gateway no está registrando: %s (%s)", type(error).__name__, error)
+                safe_detail = error if isinstance(error, (sqlite3.Error, OSError)) else ""
+                log.error(
+                    "El gateway no está registrando: %s %s", type(error).__name__, safe_detail
+                )
             self._failing = True
             if self._database is not None:
                 self._database.close()

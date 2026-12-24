@@ -2,6 +2,7 @@ import asyncio
 import json
 import sqlite3
 import stat
+import time
 
 import pytest
 
@@ -82,7 +83,13 @@ async def test_credentials_in_headers_and_address_are_never_saved(provider, gate
 async def test_repeated_content_is_stored_once(gateway, agent):
     tools = [{"name": f"tool_{n}", "description": "d" * 300} for n in range(20)]
     system = [{"type": "text", "text": "Eres un agente. " * 50}]
-    first = {"system": system, "tools": tools, "messages": [{"role": "user", "content": "uno"}]}
+    first = {
+        "system": system,
+        "tools": tools,
+        "messages": [{"role": "user", "content": "uno"}],
+        "metadata": {"nota": "n" * 300},
+        "model": "claude-opus-5-6",
+    }
     second = first | {"messages": [*first["messages"], {"role": "user", "content": "dos"}]}
     await send(agent, gateway, first)
     await send(agent, gateway, second)
@@ -91,7 +98,7 @@ async def test_repeated_content_is_stored_once(gateway, agent):
     saved = [gateway.body(call["id"], "request") for call in calls]
     assert sorted(saved, key=str) == sorted([first, second], key=str)
     request_blobs = gateway.query("SELECT DISTINCT hash FROM body_blobs WHERE side = 'request'")
-    assert len(request_blobs) == 20 + 1 + 2
+    assert len(request_blobs) == 20 + 1 + 2 + 1
 
 
 async def test_an_error_inside_the_stream_is_a_provider_error(provider, gateway, agent):
@@ -194,6 +201,64 @@ async def test_stopping_waits_for_the_active_call_and_saves_it(provider, gateway
     assert await stopping == 0
     (call,) = gateway.query("SELECT * FROM calls")
     assert call["outcome"] == "ok"
+
+
+async def test_stopping_cuts_a_call_that_lasts_more_than_ten_seconds(provider, gateway, agent):
+    provider.respond = streams(*message_events("a")[:4], *[b": \n\n"] * 200, pause=0.1)
+    async with agent.post(gateway.url + MESSAGES, json={}) as response:
+        await response.content.readany()
+        started = time.monotonic()
+        assert await gateway.stop() == 0
+        assert 9 < time.monotonic() - started < 13
+    (call,) = gateway.query("SELECT * FROM calls")
+    assert call["outcome"] == "incomplete"
+    assert gateway.body(call["id"], "response")["content"] == [{"type": "text", "text": "a"}]
+
+
+async def test_a_stream_too_deep_to_interpret_is_saved_as_text(provider, gateway, agent):
+    start, *_, stop = message_events()
+    nested = '{"a":' + "[" * 3000 + "]" * 3000 + "}"
+    provider.respond = streams(
+        start,
+        event("content_block_start", index=0, content_block={"type": "tool_use", "input": {}}),
+        event(
+            "content_block_delta",
+            index=0,
+            delta={"type": "input_json_delta", "partial_json": nested},
+        ),
+        stop,
+    )
+    await send(agent, gateway, {"model": "m"})
+    (call,) = await gateway.wait_for_ended_calls()
+    assert call["interpreted"] == 0
+    assert gateway.body(call["id"], "request") == {"model": "m"}
+    assert nested[:100] in json.loads(
+        gateway.body(call["id"], "response").split("data: ")[3].split("\n")[0]
+    )["delta"]["partial_json"]
+
+
+async def test_content_that_cannot_be_decompressed_is_noted_as_lost(provider, gateway, agent):
+    provider.respond = answers(200, b"ilegible", {"Content-Encoding": "br"})
+    await send(agent, gateway, {"model": "m"})
+    (gap,) = await gateway.rows("SELECT * FROM recording_gaps", 1)
+    (call,) = await gateway.wait_for_ended_calls()
+    assert (gap["reason"], gap["call_id"]) == ("interpretation_error", call["id"])
+    assert (call["outcome"], call["interpreted"]) == ("ok", 0)
+    assert gateway.body(call["id"], "request") == {"model": "m"}
+
+
+def test_an_unexpected_failure_does_not_stop_the_recording(tmp_path):
+    recorder = Recorder(tmp_path / "gateway.db")
+    recorder.start()
+    for path in ("/imposible-de-guardar-\udcff", "/v1/messages"):
+        call = Call("claude", "inference", "POST", path, [])
+        recorder.call_ended(UnredactedExchange(call, [], b"{}", [], b"{}", "complete"))
+    recorder.stop()
+
+    connection = sqlite3.connect(tmp_path / "gateway.db")
+    assert connection.execute("SELECT path FROM calls").fetchall() == [("/v1/messages",)]
+    assert connection.execute("SELECT reason FROM recording_gaps").fetchall() == [("storage_error",)]
+    connection.close()
 
 
 async def test_files_are_private_to_the_user(gateway, agent):

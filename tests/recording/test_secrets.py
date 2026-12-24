@@ -1,3 +1,6 @@
+import json
+import time
+
 import pytest
 
 from llm_gateway.recording.secrets import REDACTED, redact_text
@@ -38,6 +41,28 @@ PRIVATE_KEY = "-----BEGIN RSA PRIVATE KEY-----\nMIIabc+/=\nZZ\n-----END RSA PRIV
 )
 def test_recognizable_secrets_are_replaced(text, saved):
     assert redact_text(text) == saved
+
+
+@pytest.mark.parametrize("secret", ["sk-ant-api03-" + "a1B2" * 10, "ghp_" + "a1B2" * 9])
+@pytest.mark.parametrize("before", ["\n", "\t", "\x01", "%3D"])
+def test_a_secret_after_an_escaped_character_is_replaced(secret, before):
+    quoted = json.dumps(before + secret)
+    assert secret not in redact_text(quoted)
+    assert secret not in redact_text(json.dumps(quoted))
+
+
+def test_an_assignment_after_an_escaped_line_break_is_replaced():
+    env_file = json.dumps("DEBUG=1\nAPI_KEY=supersecreto99")
+    assert redact_text(env_file) == json.dumps(f"DEBUG=1\nAPI_KEY={REDACTED}")
+
+
+@pytest.mark.parametrize(
+    "fragment", ["A_", "KEY", 'KEY="', "KEY=\\", "eyJ", "://a:", "-----BEGIN PRIVATE KEY-----"]
+)
+def test_hostile_text_does_not_stall_the_gateway(fragment):
+    started = time.perf_counter()
+    redact_text(fragment * (200_000 // len(fragment)) + " KEY")
+    assert time.perf_counter() - started < 2
 
 
 @pytest.mark.parametrize(
