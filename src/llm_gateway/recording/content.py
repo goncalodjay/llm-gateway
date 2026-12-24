@@ -63,6 +63,13 @@ def rebuild(shape: Shape, layout: Any, read_blob: Callable[[str], bytes]) -> Any
     return value
 
 
+def decode_blob(content: bytes) -> Any:
+    try:
+        return _decode(content)
+    except ValueError:
+        return content.decode("utf-8", "surrogatepass")
+
+
 def _encode(value: Any) -> bytes:
     text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
     return text.encode("utf-8", "surrogatepass")

@@ -12,6 +12,7 @@ from llm_gateway.pricing.spend import AgentCost
 from llm_gateway.recording.call import Call, Gap, Headers
 from llm_gateway.recording.content import StoredBody, rebuild
 from llm_gateway.sessions.context import CallContext
+from llm_gateway.storage.search import TOKENIZER, index_call
 from llm_gateway.storage.sessions import EndedCall, group_call
 
 MIGRATIONS = (
@@ -137,6 +138,47 @@ MIGRATIONS = (
     CREATE INDEX calls_without_group ON calls (started_at) WHERE grouping_pending = 1;
     UPDATE calls SET grouping_pending = 1 WHERE outcome != 'in_progress';
     """,
+    f"""
+    CREATE INDEX calls_usage ON calls (
+        started_at, agent, outcome, interpreted, breakdown_pending, cost_picousd,
+        input_tokens, cache_read_tokens, cache_write_5m_tokens, cache_write_1h_tokens,
+        output_tokens, response_model, requested_model, duration_ms, first_token_ms
+    ) WHERE kind = 'inference';
+    DROP INDEX calls_by_session;
+    CREATE INDEX calls_by_session ON calls (
+        session_id, started_at, kind, outcome, cost_picousd, input_tokens, cache_read_tokens,
+        cache_write_5m_tokens, cache_write_1h_tokens, output_tokens
+    );
+    CREATE INDEX sessions_by_start ON sessions (started_at, id);
+    ALTER TABLE calls ADD COLUMN search_pending INTEGER NOT NULL DEFAULT 0;
+    UPDATE calls SET search_pending = 1 WHERE id IN (SELECT call_id FROM bodies);
+    CREATE INDEX calls_without_search ON calls (started_at) WHERE search_pending = 1;
+    CREATE VIRTUAL TABLE search_index USING fts5(
+        text, content = '', contentless_delete = 1, tokenize = '{TOKENIZER}'
+    );
+    CREATE TABLE search_documents (
+        id INTEGER PRIMARY KEY,
+        text_hash TEXT NOT NULL UNIQUE
+    ) STRICT;
+    CREATE TABLE search_sources (
+        document_id INTEGER NOT NULL REFERENCES search_documents (id) ON DELETE CASCADE,
+        blob_hash TEXT UNIQUE REFERENCES blobs (hash) ON DELETE CASCADE,
+        call_id TEXT REFERENCES calls (id) ON DELETE CASCADE,
+        side TEXT,
+        UNIQUE (call_id, side),
+        CHECK ((blob_hash IS NULL) = (call_id IS NOT NULL AND side IS NOT NULL))
+    ) STRICT;
+    CREATE INDEX search_sources_by_document ON search_sources (document_id);
+    CREATE TABLE search_places (
+        document_id INTEGER NOT NULL REFERENCES search_documents (id) ON DELETE CASCADE,
+        conversation TEXT NOT NULL,
+        call_id TEXT NOT NULL REFERENCES calls (id) ON DELETE CASCADE,
+        agent TEXT NOT NULL,
+        started_at INTEGER NOT NULL,
+        PRIMARY KEY (document_id, conversation)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX search_places_by_call ON search_places (call_id);
+    """,
 )
 
 
@@ -147,6 +189,8 @@ INTERRUPT = """
         cost_missing = CASE kind WHEN 'inference' THEN 'unknown_tokens' END
     WHERE outcome = 'in_progress'
 """
+
+HASH_DIGITS = frozenset("0123456789abcdef")
 
 type Table = Literal["calls", "turns", "sessions"]
 type Access = Literal["own", "update", "read"]
@@ -194,6 +238,9 @@ class Database:
             self._save_call(call)
             for side, body in bodies.items():
                 self._save_body(call.id, side, body)
+            self._connection.execute(
+                "UPDATE calls SET search_pending = 1 WHERE id = ?", (call.id,)
+            )
 
     def calls_without_breakdown(self, limit: int) -> list[tuple[str, bool, bool | None]]:
         rows = self._connection.execute(
@@ -245,6 +292,21 @@ class Database:
     def give_up_group(self, call_id: str) -> None:
         self._connection.execute("UPDATE calls SET grouping_pending = 0 WHERE id = ?", (call_id,))
 
+    def calls_without_search(self, limit: int) -> list[str]:
+        rows = self._connection.execute(
+            "SELECT id FROM calls WHERE search_pending = 1 ORDER BY started_at DESC LIMIT ?",
+            (limit,),
+        )
+        return [call_id for (call_id,) in rows]
+
+    def index_call(self, call_id: str) -> None:
+        with self._transaction():
+            index_call(self._connection, self._read_blob, call_id)
+            self.give_up_search(call_id)
+
+    def give_up_search(self, call_id: str) -> None:
+        self._connection.execute("UPDATE calls SET search_pending = 0 WHERE id = ?", (call_id,))
+
     def calls_without_rate(self, after: str, limit: int) -> dict[str, Breakdown]:
         rows = self._rows(
             "SELECT * FROM calls WHERE cost_missing = 'no_rate' AND id > ? ORDER BY id LIMIT ?",
@@ -270,7 +332,7 @@ class Database:
     def cost_by_agent(self, start_ms: int, end_ms: int) -> dict[str, AgentCost]:
         rows = self._connection.execute(
             "SELECT agent, coalesce(sum(cost_picousd), 0), sum(cost_picousd IS NULL) FROM calls"
-            " WHERE kind = 'inference' AND outcome != 'in_progress'"
+            " INDEXED BY calls_usage WHERE kind = 'inference' AND outcome != 'in_progress'"
             " AND started_at >= ? AND started_at < ? GROUP BY agent",
             (start_ms, end_ms),
         )
@@ -324,6 +386,17 @@ class Database:
             (session_id,),
         )
 
+    def tools_by_turn(self, session_id: str) -> dict[str, dict[str | None, int]]:
+        tools: dict[str, dict[str | None, int]] = {}
+        for turn_id, name, count in self._connection.execute(
+            "SELECT turn_id, name, count(*) FROM calls JOIN tool_uses ON call_id = calls.id"
+            " WHERE session_id = ? AND turn_id IS NOT NULL"
+            " GROUP BY turn_id, name ORDER BY count(*) DESC, name",
+            (session_id,),
+        ):
+            tools.setdefault(turn_id, {})[name] = count
+        return tools
+
     def read_tool_uses(self, call_id: str) -> list[dict[str, Any]]:
         return self._rows(
             "SELECT position, name, tool_use_id AS id FROM tool_uses"
@@ -331,7 +404,9 @@ class Database:
             (call_id,),
         )
 
-    def _rows(self, sql: str, parameters: tuple[Any, ...]) -> list[dict[str, Any]]:
+    def _rows(
+        self, sql: str, parameters: tuple[Any, ...] | dict[str, Any]
+    ) -> list[dict[str, Any]]:
         cursor = self._connection.execute(sql, parameters)
         names = [column[0] for column in cursor.description]
         return [dict(zip(names, row)) for row in cursor]

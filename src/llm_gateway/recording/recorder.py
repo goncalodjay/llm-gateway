@@ -4,7 +4,7 @@ import sqlite3
 import threading
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from llm_gateway.formats.anthropic import read_conversation
 from llm_gateway.formats.breakdown import Breakdown
@@ -21,22 +21,30 @@ QUEUE_LIMIT_BYTES = 256 * 1024 * 1024
 RETRY_SECONDS = 1
 PREVIOUS_CALLS_BATCH = 10
 
+type Notice = Literal["call.started", "call.finished", "recording.gap"]
+
 log = logging.getLogger(__name__)
 
 
 class Recorder:
     def __init__(
-        self, database_file: Path, rates: RatesFile, queue_limit: int = QUEUE_LIMIT_BYTES
+        self,
+        database_file: Path,
+        rates: RatesFile,
+        queue_limit: int = QUEUE_LIMIT_BYTES,
+        announce: Callable[[Notice, str], None] = lambda notice, call_id: None,
     ) -> None:
         self._file = database_file
         self._rates = rates
         self._queue_limit = queue_limit
+        self._announce = announce
         self._queue: queue.SimpleQueue[Call | UnredactedExchange | Gap | None] = queue.SimpleQueue()
         self._queued_bytes = 0
         self._size_lock = threading.Lock()
         self._database: Database | None = None
         self._recovered_previous_run = False
         self._previous_calls_pending = True
+        self._search_pending = True
         self._gaps: list[Gap] = []
         self._failing = False
         self._thread = threading.Thread(target=self._run, name="recorder", daemon=True)
@@ -89,15 +97,18 @@ class Recorder:
         self._rates.current()
 
     def _seconds_until_pending_work(self) -> float | None:
-        if self._gaps or (self._previous_calls_pending and self._failing):
+        something_pending = self._previous_calls_pending or self._search_pending
+        if self._gaps or (something_pending and self._failing):
             return RETRY_SECONDS
-        return 0 if self._previous_calls_pending else None
+        return 0 if something_pending else None
 
     def _do_pending_work(self) -> None:
         if self._gaps and not self._attempt(self._save_gaps):
             return
         if self._previous_calls_pending:
             self._attempt(self._break_down_previous_calls)
+        elif self._search_pending:
+            self._attempt(self._index_previous_calls)
 
     def _break_down_previous_calls(self) -> None:
         database = self._open_database()
@@ -127,6 +138,22 @@ class Recorder:
             )
         return bool(pending)
 
+    def _index_previous_calls(self) -> None:
+        database = self._open_database()
+        pending = database.calls_without_search(PREVIOUS_CALLS_BATCH)
+        for call_id in pending:
+            self._index(database, call_id)
+        self._search_pending = bool(pending)
+
+    def _index(self, database: Database, call_id: str) -> None:
+        try:
+            database.index_call(call_id)
+        except sqlite3.OperationalError:
+            raise
+        except Exception as error:
+            log.error("No se podrá buscar en la llamada %s: %s", call_id, type(error).__name__)
+            database.give_up_search(call_id)
+
     def _group(
         self,
         database: Database,
@@ -152,9 +179,11 @@ class Recorder:
         elif isinstance(item, Call):
             saved = self._attempt(lambda: self._open_database().save_started(item))
             if item.outcome == "in_progress":
+                if saved:
+                    self._announce("call.started", item.id)
                 return
             if saved:
-                self._group_ended(item, None)
+                self._complete_saved(item, None)
             else:
                 self._gaps.append(Gap(item.agent, "storage_error", item.id))
         else:
@@ -177,11 +206,19 @@ class Recorder:
             _leave_without_breakdown(call)
             self._gaps.append(Gap(call.agent, "interpretation_error", call.id))
         if self._attempt(lambda: self._save_with_cost(call, bodies)):
-            self._group_ended(call, request)
+            self._complete_saved(call, request)
         else:
             self._gaps.append(Gap(call.agent, "storage_error", call.id))
         with self._size_lock:
             self._queued_bytes -= exchange.size
+
+    def _complete_saved(self, call: Call, request: Any) -> None:
+        self._group_ended(call, request)
+        self._announce("call.finished", call.id)
+        if self._previous_calls_pending or not self._attempt(
+            lambda: self._index(self._open_database(), call.id)
+        ):
+            self._search_pending = True
 
     def _group_ended(self, call: Call, request: Any) -> None:
         if self._previous_calls_pending:
@@ -201,6 +238,8 @@ class Recorder:
 
     def _save_gaps(self) -> None:
         self._open_database().save_gaps(self._gaps)
+        for gap in self._gaps:
+            self._announce("recording.gap", gap.call_id)
         self._gaps.clear()
         self._previous_calls_pending = True
 

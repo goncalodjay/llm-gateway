@@ -1,9 +1,10 @@
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 
+from llm_gateway.local_days import midnight_ms
 from llm_gateway.pricing.rates import PICOUSD_PER_USD
 
 
@@ -45,7 +46,7 @@ class Month:
         return Month(self.year + self.month // 12, self.month % 12 + 1)
 
     def milliseconds(self) -> tuple[int, int]:
-        return _local_midnight_ms(self.first_day), _local_midnight_ms(self.next.first_day)
+        return midnight_ms(self.first_day), midnight_ms(self.next.first_day)
 
     def overlaps(self, subscription: Subscription) -> bool:
         return subscription.since < self.next.first_day and (
@@ -73,7 +74,3 @@ def real_spend(
         metered=metered,
         totals=dict(totals),
     )
-
-
-def _local_midnight_ms(day: date) -> int:
-    return int(datetime(day.year, day.month, day.day).astimezone().timestamp() * 1000)

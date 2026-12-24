@@ -61,6 +61,10 @@ class Paths:
         return self.state / "connections.json"
 
     @property
+    def api_token(self) -> Path:
+        return self.state / "api-token"
+
+    @property
     def backups(self) -> Path:
         return self.state / "backups"
 

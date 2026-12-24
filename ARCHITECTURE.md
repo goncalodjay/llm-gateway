@@ -7,12 +7,15 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 2. `proxy` la reenvía al proveedor y devuelve cada fragmento de la respuesta en cuanto llega, mientras guarda una copia en memoria.
 3. Al terminar, la copia pasa a la cola de `recording`. Un hilo propio la interpreta, oculta los secretos, extrae modelo, tokens, tiempos y herramientas pedidas, calcula su coste, la escribe en SQLite y la asigna a su sesión y su consulta.
 
-`llm-gateway show` lee esa base directamente, en solo lectura y aunque el gateway esté parado.
+La API de lectura (`/api/v1`) sirve esos datos a la TUI. `llm-gateway show` lee esa base directamente, en solo lectura y aunque el gateway esté parado.
 
 ## Carpetas
 - `src/llm_gateway/cli.py`: comandos. Sin reglas propias.
 - `src/llm_gateway/server.py`: une proxy y registro, y gestiona arranque y parada.
-- `src/llm_gateway/show.py`: busca una sesión, consulta o llamada por su hash y compone sus datos.
+- `src/llm_gateway/show.py`: busca una sesión, consulta o llamada por su hash.
+- `src/llm_gateway/views.py`: forma en que se entregan una sesión, una consulta y una llamada, común a `show` y a la API.
+- `src/llm_gateway/api/`: API local de lectura. `app.py` tiene las rutas, el token y los errores; `reports.py`, el contenido de cada respuesta; `events.py`, los avisos en vivo.
+- `src/llm_gateway/local_days.py`: límites de cada día en la zona horaria del sistema.
 - `src/llm_gateway/commands.py`: comandos `connect`, `disconnect`, `status` y `service`: textos, confirmación y códigos de salida.
 - `src/llm_gateway/agents/`: conexión reversible de cada agente. `claude_code.py` sabe dónde está su configuración, `json_text.py` la edita, `connection.py` conecta y desconecta y `registry.py` guarda las conexiones y el destino de cada agente.
 - `src/llm_gateway/service/`: unidad de systemd y comprobación de que el gateway responde.
@@ -24,13 +27,14 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 - `src/llm_gateway/pricing/`: tarifas (`rates.toml` es la copia inicial), coste de cada llamada y gasto real del mes.
 - `src/llm_gateway/reprice.py`: pone precio a las llamadas que no tenían tarifa.
 - `src/llm_gateway/sessions/`: reglas para agrupar llamadas en sesiones y consultas, y sus totales. `context.py` elige las reglas de cada agente (`RULES`) y `claude_code.py` contiene las de Claude Code.
-- `src/llm_gateway/storage/`: esquema, migraciones y acceso a SQLite. `sessions.py` aplica las reglas de agrupación sobre la base.
+- `src/llm_gateway/storage/`: esquema, migraciones y acceso a SQLite. `sessions.py` aplica las reglas de agrupación sobre la base, `search.py` mantiene y consulta el índice de texto y `reading.py` hace las consultas de la API.
 - `tests/`: refleja `src/llm_gateway/`. `tests/support/` tiene el proveedor local y el arranque del gateway real.
 
 ## Dependencias
-- `cli` -> `server` -> `proxy` y `recording`. `cli` -> `show` y `reprice` -> `storage`, `sessions`, `formats` y `pricing`.
+- `cli` -> `server` -> `proxy`, `recording` y `api`. `cli` -> `show` y `reprice` -> `storage`, `sessions`, `formats` y `pricing`.
+- `api` y `show` -> `views` -> `storage`, `sessions`, `formats` y `pricing`. `api` no escribe en la base; de `recording` solo usa los nombres de los avisos.
 - `cli` -> `commands` -> `agents`, `service` y `storage`. `agents` -> `config` y `files`; `service` -> `files`. Desconectar no usa la base: debe funcionar aunque esté dañada.
-- `proxy` -> `agents/registry.py` (a qué dirección reenvía), `recording` (le entrega las llamadas) y `formats` (qué compresiones se saben leer).
+- `proxy` -> `api/errors.py` (forma de los errores bajo `/api/v1`), `agents/registry.py` (a qué dirección reenvía), `recording` (le entrega las llamadas) y `formats` (qué compresiones se saben leer).
 - `recording` -> `formats`, `sessions` y `storage`. `storage` -> `sessions` -> `formats`. `storage` usa los tipos de `recording` (`call`, `content`) y de `formats` (`breakdown`).
 - `recording`, `storage` y `config` -> `pricing` -> `formats`.
 - `formats`, `sessions`, `pricing` (salvo `rates_file.py`, que lee el archivo), `recording/secrets.py` y `recording/content.py` son lógica pura: no importan aiohttp ni sqlite3.
@@ -47,7 +51,7 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 - `UnredactedExchange` contiene los datos originales, con secretos, y solo vive en memoria. `Call` y `StoredBody` ya no los tienen y son lo único que recibe `storage`.
 - El log no incluye mensajes de excepciones no controladas, porque pueden citar cabeceras o contenido.
 - `show` escapa los caracteres de control: el contenido guardado no es de confianza y podría manipular la terminal.
-- Fechas en milisegundos UTC. Mensajes para el usuario en español; código en inglés.
+- Fechas en milisegundos UTC; `show` y la API las entregan en ISO 8601. Los días y meses de los informes son los de la zona horaria del sistema. Mensajes para el usuario en español; código en inglés.
 - Archivos con permisos 0600 y directorios 0700.
 - El esquema solo cambia añadiendo una migración al final de `MIGRATIONS`.
 - `uv run pytest` arranca el gateway como proceso real contra un proveedor local, con archivos temporales. `uv run pytest -m property` ejecuta aparte las propiedades críticas con entradas generadas.
@@ -83,3 +87,11 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 - **A27. El destino de un agente conectado se lee de `connections.json` en cuanto cambia, y se conserva al desconectar.** Las sesiones abiertas siguen usando el gateway hasta que se reinician; borrar el destino enviaría sus credenciales a otro proveedor. Por lo mismo, si al arrancar no se puede leer el archivo, responde 502 en lugar de usar el destino de `config.toml`; si se daña después, sigue con el último leído.
 - **A28. Un perfil que apunta al gateway cuenta como conectado aunque no esté anotado.** `status`, `disconnect --all` y `service uninstall` lo tratan igual; al desconectarlo solo se quita la dirección, porque no se conoce la anterior.
 - **A29. El servicio guarda las variables `XDG_*` con las que se instaló.** systemd no hereda las de la terminal, y sin ellas usaría otra base y otras conexiones que los comandos.
+- **A30. La API lee en hilos propios, con una conexión de solo lectura por petición.** Una consulta lenta no retrasa a los agentes, y todas las lecturas de una respuesta ven el mismo estado de la base.
+- **A31. La API exige un token guardado con permisos 0600.** Cualquier usuario de la máquina puede llegar al puerto. El token se comprueba antes de buscar la ruta, así que sin él ni siquiera se sabe si existe.
+- **A32. El índice de texto no guarda el texto.** Guarda solo las palabras (FTS5 sin contenido); el fragmento se obtiene del bloque original. Cada texto se indexa una vez, aunque esté en varios bloques (`search_sources`): el mismo mensaje cambia de bloque al mover `cache_control` o al reenviarse una respuesta. `search_places` anota la primera llamada de cada conversación que lo contiene; sin esto, un mensaje aparecería en todas las posteriores.
+- **A33. Una llamada se indexa después de guardarse y agruparse.** `calls.search_pending` marca las que faltan; un fallo del índice no afecta al registro y lo anterior se indexa cuando no hay nada nuevo.
+- **A34. Las sesiones se listan por su inicio, no por su última actividad.** El inicio no cambia, y así las páginas no repiten ni saltan sesiones mientras entran nuevas.
+- **A35. Los totales por periodo salen del índice `calls_usage`, impuesto con `INDEXED BY`.** Contiene todas las columnas que se suman; sin imponerlo, SQLite elegía otro índice y tardaba 8 s con 100.000 llamadas.
+- **A36. La latencia mediana solo cuenta las llamadas correctas.** Los errores y las cancelaciones terminan antes o después de lo habitual.
+- **A37. La conexión de `/events` usa un búfer de envío pequeño.** Con el normal, el sistema retiene megabytes de avisos y un cliente parado no se desconectaría hasta mucho después de acumular 1000.

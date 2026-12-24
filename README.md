@@ -36,6 +36,27 @@ El hash puede ser de una sesión, de una consulta (un mensaje tuyo y todas las l
 
 De una llamada, sin `--part`, muestra modelo, tokens, coste, tiempos, herramientas pedidas y el tamaño de cada parte. Las partes son `system`, `messages`, `tools`, `response`, `thinking` y `params`. Un dato que el proveedor no informó aparece como `null`.
 
+## API local
+
+El gateway sirve los datos en `http://127.0.0.1:8377/api/v1`, solo para leer y solo desde tu ordenador. El token se crea en el primer arranque; si lo borras, el siguiente arranque crea otro.
+
+```sh
+curl -H "Authorization: Bearer $(cat ~/.local/state/llm-gateway/api-token)" \
+  "http://127.0.0.1:8377/api/v1/summary?period=today"
+```
+
+| Ruta | Devuelve |
+| --- | --- |
+| `/summary?period=` | coste, tokens, llamadas y errores en total y por agente; gasto real del mes, aparte |
+| `/agents/{agente}?period=` | coste por día, modelos, latencia mediana y 20 últimas sesiones |
+| `/sessions?agent=&cursor=&limit=` | sesiones, primero las que empezaron más tarde |
+| `/sessions/{id}`, `/turns/{id}`, `/calls/{id}` | una sesión, una consulta o una llamada |
+| `/calls/{id}/parts/{parte}` | el contenido de una parte |
+| `/search?q=&agent=&cursor=&limit=` | busca por hash y por texto |
+| `/events` | avisos en vivo (SSE) |
+
+`period` es `today`, `7d`, `30d` o `month`. La búsqueda trata lo que escribas como palabras literales y no incluye las definiciones de herramientas.
+
 ## Configuración
 
 Es opcional, en `~/.config/llm-gateway/config.toml`:
@@ -71,7 +92,7 @@ since = "2026-01-01"
 billing = "api"
 ```
 
-`until` es opcional. `billing` vale `subscription` si no se indica. Por ahora estos datos solo se comprueban al arrancar; todavía no hay una vista que muestre el gasto del mes.
+`until` es opcional. `billing` vale `subscription` si no se indica. El gasto del mes aparece en `real_spend` de `/summary`. Reinicia el gateway si cambias estos datos.
 
 ## Datos
 
