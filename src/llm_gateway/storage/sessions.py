@@ -138,7 +138,7 @@ def _open_turn(
         (turn_id, session_id, call.started_at, call.ended_at),
     )
     _set_message(connection, turn_id, context, thread)
-    _claim_secondary_calls(connection, session_id, turn_id, call.started_at)
+    _claim_calls_it_caused(connection, session_id, turn_id, call.started_at)
     return turn_id
 
 
@@ -161,7 +161,7 @@ def _set_message(
     )
 
 
-def _claim_secondary_calls(
+def _claim_calls_it_caused(
     connection: sqlite3.Connection, session_id: str, turn_id: str, started_at: int
 ) -> None:
     earlier = connection.execute(
@@ -172,9 +172,11 @@ def _claim_secondary_calls(
     if earlier is None:
         return
     connection.execute(
-        "UPDATE calls SET turn_id = ? WHERE turn_id = ? AND thread = 'secondary'"
-        " AND started_at >= ?",
-        (turn_id, *earlier, started_at),
+        "UPDATE calls SET turn_id = :turn WHERE turn_id = :earlier AND started_at >= :at"
+        " AND (thread = 'secondary' OR thread = 'subagent' AND subagent_id NOT IN"
+        " (SELECT subagent_id FROM calls WHERE turn_id = :earlier AND thread = 'subagent'"
+        " AND started_at < :at))",
+        {"turn": turn_id, "earlier": earlier[0], "at": started_at},
     )
     _refresh_limits(connection, *earlier)
 
@@ -209,11 +211,11 @@ def _update_session(
         return
     connection.execute(
         "UPDATE sessions SET history_hash = ?, history_length = ?, history_at = ?"
-        " WHERE id = ? AND (history_hash IS NULL OR (? AND history_at <= ?))",
+        " WHERE id = ? AND (history_hash IS NULL OR (? AND coalesce(history_at, 0) <= ?))",
         (
             context.history[-1],
             len(context.history),
-            call.started_at,
+            call.started_at if thread == "main" else None,
             session_id,
             thread == "main",
             call.started_at,

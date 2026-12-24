@@ -1,13 +1,13 @@
 import hashlib
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from llm_gateway.formats.conversation import Conversation, Message
 from llm_gateway.sessions import claude_code
 
 _WORKING_DIRECTORY = re.compile(
-    r"^[ \t]*(?:- )?(?:Primary working directory|Working directory):[ \t]*(\S.*?)[ \t]*$",
+    r"^[ \t]*(?:- )?(?:Primary working directory|Working directory):[ \t]*(\S.*)$",
     re.MULTILINE,
 )
 
@@ -30,8 +30,12 @@ class CallContext:
     project: str | None = None
     user_message: UserMessage | None = None
     history: tuple[str, ...] = ()
-    has_tools: bool = False
+    has_agent_tools: bool = False
     is_housekeeping: bool = False
+
+
+def _own_text(message: Message) -> str:
+    return "" if message.has_tool_result else "\n".join(message.texts).strip()
 
 
 @dataclass(frozen=True)
@@ -39,8 +43,8 @@ class AgentRules:
     session_header: str | None = None
     subagent_header: str | None = None
     parent_subagent_header: str | None = None
-    typed_text: Callable[[str], str] = field(default=str.strip)
-    is_housekeeping: Callable[[str], bool] = field(default=lambda text: False)
+    typed_text: Callable[[Message], str] = _own_text
+    is_housekeeping: Callable[[str], bool] = lambda text: False
 
 
 RULES = {
@@ -49,7 +53,7 @@ RULES = {
         subagent_header="x-claude-code-agent-id",
         parent_subagent_header="x-claude-code-parent-agent-id",
         typed_text=claude_code.typed_text,
-        is_housekeeping=claude_code.asks_for_a_summary,
+        is_housekeeping=claude_code.is_housekeeping,
     )
 }
 
@@ -76,7 +80,7 @@ def context_of(
         project=_project(conversation),
         user_message=_last_typed_message(conversation.messages, rules.typed_text),
         history=conversation.prefix_hashes,
-        has_tools=conversation.has_tools,
+        has_agent_tools=conversation.has_agent_tools,
         is_housekeeping=_ends_with(conversation.messages, rules.is_housekeeping),
     )
 
@@ -88,18 +92,16 @@ def _project(conversation: Conversation) -> str | None:
     ]
     for text in declared:
         if found := _WORKING_DIRECTORY.search(text):
-            return found[1]
+            return found[1].rstrip()
     return None
 
 
 def _last_typed_message(
-    messages: tuple[Message, ...], typed_text: Callable[[str], str]
+    messages: tuple[Message, ...], typed_text: Callable[[Message], str]
 ) -> UserMessage | None:
     for position in reversed(range(len(messages))):
         message = messages[position]
-        if message.role != "user" or message.has_tool_result:
-            continue
-        if text := typed_text("\n".join(message.texts)):
+        if message.role == "user" and (text := typed_text(message)):
             return UserMessage(text, position)
     return None
 

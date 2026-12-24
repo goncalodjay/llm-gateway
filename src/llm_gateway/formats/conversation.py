@@ -13,4 +13,4 @@ class Conversation:
     system_texts: tuple[str, ...]
     messages: tuple[Message, ...]
     prefix_hashes: tuple[str, ...]
-    has_tools: bool
+    has_agent_tools: bool

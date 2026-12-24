@@ -8,6 +8,7 @@ from tests.support.gateway import Gateway
 from tests.support.messages import READ, TEXT, a_message
 
 TOOLS = [{"name": "Read"}]
+DISTINCT_START_SECONDS = 0.002
 CONTEXT = "<system-reminder>\nContexto automático\n</system-reminder>\n"
 ENVIRONMENT = {
     "role": "system",
@@ -61,9 +62,9 @@ class Talk:
         session: str | None = None,
         subagent: str | None = None,
         parent: str | None = None,
-        tools: bool = True,
+        tools: list[dict[str, Any]] = TOOLS,
         stop: str = "end_turn",
-        pause: float = 0,
+        pause: float = DISTINCT_START_SECONDS,
         model: str = "claude-opus-5-6",
         tokens: int = 1000,
         route: str = "/v1/messages",
@@ -76,7 +77,7 @@ class Talk:
         self.sent += 1
         body = {
             "messages": messages,
-            "tools": TOOLS if tools else [],
+            "tools": tools,
             "metadata": {"stop": stop, "pause": pause, "model": model, "input": tokens},
         }
         async with self._agent.post(

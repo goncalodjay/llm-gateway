@@ -20,7 +20,7 @@ def thread_of(context: CallContext, main_history: str | None) -> Thread:
         return "subagent"
     if context.is_housekeeping or not context.history:
         return "secondary"
-    if context.has_tools or _continues(context, main_history):
+    if context.has_agent_tools or _continues(context, main_history):
         return "main"
     return "secondary"
 
@@ -35,8 +35,10 @@ def placement_of(
         return "adopt"
     if message.text_hash != turn.text_hash:
         return "open"
-    same_message = message.position == turn.position or turn.last_main_call_asked_for_tools
-    return "join" if same_message else "open"
+    if message.position == turn.position:
+        return "join"
+    was_compacted = not _continues(context, main_history)
+    return "join" if was_compacted and turn.last_main_call_asked_for_tools else "open"
 
 
 def _continues(context: CallContext, main_history: str | None) -> bool:

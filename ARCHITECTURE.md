@@ -19,7 +19,7 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 - `src/llm_gateway/formats/`: lectura de los protocolos (SSE, Anthropic Messages, compresión). `breakdown.py` y `conversation.py` definen el resultado común a todos los protocolos.
 - `src/llm_gateway/pricing/`: tarifas (`rates.toml` es la copia inicial), coste de cada llamada y gasto real del mes.
 - `src/llm_gateway/reprice.py`: pone precio a las llamadas que no tenían tarifa.
-- `src/llm_gateway/sessions/`: reglas para agrupar llamadas en sesiones y consultas, y sus totales. `context.py` reúne lo propio de cada agente (`RULES`).
+- `src/llm_gateway/sessions/`: reglas para agrupar llamadas en sesiones y consultas, y sus totales. `context.py` elige las reglas de cada agente (`RULES`) y `claude_code.py` contiene las de Claude Code.
 - `src/llm_gateway/storage/`: esquema, migraciones y acceso a SQLite. `sessions.py` aplica las reglas de agrupación sobre la base.
 - `tests/`: refleja `src/llm_gateway/`. `tests/support/` tiene el proveedor local y el arranque del gateway real.
 
@@ -46,7 +46,7 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 - Archivos con permisos 0600 y directorios 0700.
 - El esquema solo cambia añadiendo una migración al final de `MIGRATIONS`.
 - `uv run pytest` arranca el gateway como proceso real contra un proveedor local, con archivos temporales. `uv run pytest -m property` ejecuta aparte las propiedades críticas con entradas generadas.
-- Las expresiones de `recording/secrets.py` retienen el GIL: deben tardar un tiempo lineal con cualquier texto, o frenan también el reenvío.
+- Las expresiones de `recording/secrets.py` y `sessions/` retienen el GIL: deben tardar un tiempo lineal con cualquier texto, o frenan también el reenvío.
 
 ## Decisiones
 - **A1. aiohttp como servidor y cliente.** Cubre HTTP, streaming y WebSocket con una sola biblioteca, y permite reenviar los bytes sin interpretarlos.
@@ -67,7 +67,9 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 - **A16. Un coste calculado no se vuelve a escribir.** Cambiar las tarifas solo afecta a llamadas nuevas, y `reprice` solo toca las que tienen `cost_missing = 'no_rate'`.
 - **A17. Las tarifas se leen del archivo del usuario en el hilo de registro.** Si no son válidas, el gateway sigue con las últimas buenas o con las del paquete y lo anota en el log. Una suscripción mal escrita en `config.toml` sí impide arrancar, como el resto de esa configuración.
 - **A18. Las llamadas se agrupan al terminar, con las reglas en `sessions` y la base en `storage/sessions.py`.** `calls.grouping_pending` marca las que faltan. Mientras queden llamadas anteriores sin agrupar, las nuevas esperan: agruparlas fuera de orden duplicaría sesiones inferidas.
-- **A19. Una consulta se identifica por el texto y la posición del último mensaje escrito por el usuario.** No cuentan los resultados de herramientas ni el texto que añade el agente (`<system-reminder>`, avisos automáticos, resúmenes). Si el historial se compacta a mitad, la posición cambia; se reconoce porque la llamada anterior terminó pidiendo herramientas.
-- **A20. Un subagente se queda en la consulta donde apareció**, aunque el usuario escriba otra cosa mientras trabaja.
+- **A19. Una consulta se identifica por el texto y la posición del último mensaje escrito por el usuario.** No cuentan los resultados de herramientas ni el texto que añade el agente (`<system-reminder>`, avisos automáticos, resúmenes). Si el historial se compacta a mitad, la posición cambia; se reconoce porque la llamada anterior terminó pidiendo herramientas y el historial nuevo no la continúa.
+- **A20. Un subagente se queda en la consulta donde apareció**, aunque el usuario escriba otra cosa mientras trabaja. Si terminó su primera llamada antes que la que abre la consulta, pasa a ella al abrirse.
 - **A21. Una sesión sin identificador se reconoce por el hash de su historial.** Cada llamada calcula el hash de todos los prefijos de sus mensajes y busca el más largo ya guardado, en sesiones con actividad en las últimas 24 h. Se ignora `cache_control`, que cambia entre llamadas.
 - **A22. Las sumas de sesiones y consultas se calculan al leer.** Guardarlas obligaría a corregirlas al agrupar o poner precio después.
+- **A23. Las llamadas que Claude Code hace por su cuenta son secundarias.** Las sugerencias, los resúmenes y las preguntas de `/btw` llevan las herramientas y el historial del hilo principal, así que se reconocen por su texto (`claude_code.py`). La búsqueda web solo lleva herramientas que ejecuta el proveedor, y esas no cuentan como herramientas del agente.
+- **A24. Tras interrumpir una herramienta, lo que escribe el usuario cuenta como mensaje suyo**, aunque Claude Code lo envíe en el mismo mensaje que el `tool_result`. Se toma solo el texto posterior a la marca de interrupción.

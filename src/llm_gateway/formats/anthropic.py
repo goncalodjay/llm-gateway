@@ -10,6 +10,7 @@ from llm_gateway.formats.sse import complete_event_data
 LARGEST_STORABLE_COUNT = 2**63 - 1
 REQUEST_PARTS = ("system", "messages", "tools")
 THINKING_BLOCKS = ("thinking", "redacted_thinking")
+PROVIDER_TOOLS = ("web_search_", "web_fetch_", "code_execution_")
 OUTPUT_COUNTS = ("output_tokens", "output_tokens_details")
 MALFORMED_EVENT_ERRORS = (ValueError, KeyError, TypeError, AttributeError)
 CONTENT_DELTAS = {
@@ -116,7 +117,13 @@ def read_conversation(request: Any) -> Conversation | None:
         system_texts=_texts(request.get("system")),
         messages=tuple(_message(message) for message in messages),
         prefix_hashes=tuple(prefix_hashes),
-        has_tools=bool(request.get("tools")),
+        has_agent_tools=_has_agent_tools(request.get("tools")),
+    )
+
+
+def _has_agent_tools(tools: Any) -> bool:
+    return isinstance(tools, list) and any(
+        not (_text(_block_type(tool)) or "").startswith(PROVIDER_TOOLS) for tool in tools
     )
 
 

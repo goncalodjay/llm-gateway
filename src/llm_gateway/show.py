@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from collections import defaultdict
 from collections.abc import Iterable
 from contextlib import closing
 from dataclasses import fields
@@ -74,6 +75,9 @@ def _nothing_found(id_prefix: str) -> CannotShow:
 
 def _show_session(database: Database, session: dict[str, Any]) -> dict[str, Any]:
     calls = database.calls_of("session", session["id"])
+    calls_by_turn = defaultdict(list)
+    for call in calls:
+        calls_by_turn[call["turn_id"]].append(call)
     return {
         "type": "session",
         "id": session["id"],
@@ -89,7 +93,7 @@ def _show_session(database: Database, session: dict[str, Any]) -> dict[str, Any]
                 "order": order,
                 "user_text": turn["user_text"],
                 **_limits(turn),
-                **_totals(call for call in calls if call["turn_id"] == turn["id"]),
+                **_totals(calls_by_turn[turn["id"]]),
             }
             for order, turn in enumerate(database.turns_of(session["id"]), start=1)
         ],
