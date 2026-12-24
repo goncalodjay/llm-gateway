@@ -125,7 +125,7 @@ def test_breaking_down_a_call_again_leaves_the_same_data(usage, content, repetit
                     database.read_body(call.id, "request"),
                     database.read_body(call.id, "response"),
                     was_interpreted=True,
-                    output_known=False,
+                    output_known=None,
                 )
                 database.save_breakdown(call.id, again, Cost(missing="no_rate"))
                 assert saved() == once

@@ -96,7 +96,7 @@ class Gateway:
         self.process = None
 
     def query(self, sql: str) -> list[dict[str, Any]]:
-        connection = sqlite3.connect(self.database_file)
+        connection = sqlite3.connect(f"{self.database_file.as_uri()}?mode=rw", uri=True)
         connection.row_factory = sqlite3.Row
         try:
             return [dict(row) for row in connection.execute(sql)]

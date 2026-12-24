@@ -65,6 +65,9 @@ def test_a_cost_that_cannot_be_known_is_never_zero(rates, used, reason):
         ("[models.m]\ninput = nan\noutput = 2", "models.m.input"),
         ("[models.m]\ninput = 1e999999\noutput = 2", "models.m.input"),
         ("[models.m]\ninput = 0.0000001\noutput = 2", "demasiados decimales"),
+        ("[models.m]\ninput = 1e-9999999\noutput = 2", "demasiados decimales"),
+        ("[models.m]\ninput = 1.0000000000000000000000000000001\noutput = 2", "demasiados decimales"),
+        ("[models.m]\ninput = 1e99999999999999999999\noutput = 2", "número fuera de rango: 1e9999"),
         ("[tools]\nweb_search_per_1000 = 'diez'", "tools.web_search_per_1000"),
     ],
 )

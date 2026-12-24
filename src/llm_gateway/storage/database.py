@@ -90,7 +90,10 @@ MIGRATIONS = (
     ALTER TABLE calls ADD COLUMN cost_missing TEXT CHECK (cost_missing IN
         ('no_rate', 'unknown_tokens'));
     ALTER TABLE calls ADD COLUMN applied_rate TEXT;
-    UPDATE calls SET breakdown_pending = 1 WHERE kind = 'inference' AND interpreted IS NOT NULL;
+    UPDATE calls SET breakdown_pending = 2
+        WHERE kind = 'inference' AND interpreted IS NOT NULL AND breakdown_pending = 0;
+    DROP INDEX calls_without_breakdown;
+    CREATE INDEX calls_without_breakdown ON calls (started_at) WHERE breakdown_pending > 0;
     UPDATE calls SET cost_missing = 'unknown_tokens'
         WHERE kind = 'inference' AND interpreted IS NULL AND outcome != 'in_progress';
     CREATE INDEX calls_without_rate ON calls (id) WHERE cost_missing = 'no_rate';
@@ -151,14 +154,15 @@ class Database:
             for side, body in bodies.items():
                 self._save_body(call.id, side, body)
 
-    def calls_without_breakdown(self, limit: int) -> list[tuple[str, bool, bool]]:
+    def calls_without_breakdown(self, limit: int) -> list[tuple[str, bool, bool | None]]:
         rows = self._connection.execute(
-            "SELECT id, interpreted, output_tokens IS NOT NULL FROM calls WHERE breakdown_pending = 1"
-            " ORDER BY started_at DESC LIMIT ?",
+            "SELECT id, interpreted,"
+            " CASE breakdown_pending WHEN 2 THEN output_tokens IS NOT NULL END"
+            " FROM calls WHERE breakdown_pending > 0 ORDER BY started_at DESC LIMIT ?",
             (limit,),
         )
         return [
-            (call_id, bool(interpreted), bool(output_known))
+            (call_id, bool(interpreted), None if output_known is None else bool(output_known))
             for call_id, interpreted, output_known in rows
         ]
 

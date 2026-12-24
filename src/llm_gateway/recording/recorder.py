@@ -8,6 +8,7 @@ from llm_gateway.formats.breakdown import Breakdown
 from llm_gateway.pricing.cost import Cost, cost_of
 from llm_gateway.pricing.rates_file import RatesFile
 from llm_gateway.recording.call import Call, UnredactedExchange, Gap
+from llm_gateway.recording.content import StoredBody
 from llm_gateway.recording.interpret import break_down_saved, complete_call, outcome_of
 from llm_gateway.recording.secrets import redact_headers
 from llm_gateway.storage.database import Database
@@ -61,8 +62,7 @@ class Recorder:
         self._queue.put(Gap(call.agent, "queue_full", call.id))
 
     def _run(self) -> None:
-        self._rates.create_if_missing()
-        self._rates.current()
+        self._attempt(self._load_rates)
         self._attempt(self._open_database)
         while True:
             try:
@@ -79,6 +79,10 @@ class Recorder:
             log.error("Quedaron %d llamadas sin registrar y sin anotar", len(self._gaps))
         if self._database is not None:
             self._database.close()
+
+    def _load_rates(self) -> None:
+        self._rates.create_if_missing()
+        self._rates.current()
 
     def _seconds_until_pending_work(self) -> float | None:
         if self._gaps or (self._previous_calls_pending and self._failing):
@@ -135,12 +139,15 @@ class Recorder:
             call.outcome = outcome_of(exchange)
             _leave_without_breakdown(call)
             self._gaps.append(Gap(call.agent, "interpretation_error", call.id))
-        if call.breakdown is not None:
-            call.cost = cost_of(call.breakdown, self._rates.current())
-        if not self._attempt(lambda: self._open_database().save_finished(call, bodies)):
+        if not self._attempt(lambda: self._save_with_cost(call, bodies)):
             self._gaps.append(Gap(call.agent, "storage_error", call.id))
         with self._size_lock:
             self._queued_bytes -= exchange.size
+
+    def _save_with_cost(self, call: Call, bodies: dict[str, StoredBody]) -> None:
+        if call.breakdown is not None:
+            call.cost = cost_of(call.breakdown, self._rates.current())
+        self._open_database().save_finished(call, bodies)
 
     def _save_gaps(self) -> None:
         self._open_database().save_gaps(self._gaps)

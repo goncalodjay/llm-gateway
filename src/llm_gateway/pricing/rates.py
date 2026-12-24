@@ -2,7 +2,7 @@ import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, Inexact, InvalidOperation, localcontext
 from typing import Any
 
 PICOUSD_PER_USD = 10**12
@@ -47,9 +47,16 @@ class Rates:
         return None
 
 
+def exact_decimal(text: str) -> Decimal:
+    try:
+        return Decimal(text)
+    except InvalidOperation:
+        raise ValueError(f"número fuera de rango: {text[:40]}") from None
+
+
 def parse_rates(text: str) -> Rates:
     try:
-        settings = tomllib.loads(text, parse_float=Decimal)
+        settings = tomllib.loads(text, parse_float=exact_decimal)
     except (ValueError, RecursionError) as error:
         raise InvalidRates(f"no es un TOML válido: {error}") from error
     _only_known(settings, ("tools", "models"), "")
@@ -130,8 +137,12 @@ def _picousd(price: Any, units: int, key: str) -> int:
         raise InvalidRates(f"{key} no puede ser negativo")
     if price > LARGEST_PRICE:
         raise InvalidRates(f"{key} es demasiado alto")
-    picousd = Decimal(price) * PICOUSD_PER_USD / units
-    if picousd != picousd.to_integral_value():
+    try:
+        with localcontext(traps=[Inexact]):
+            picousd = Decimal(price) * PICOUSD_PER_USD / units
+    except Inexact:
+        picousd = None
+    if picousd is None or picousd != picousd.to_integral_value():
         raise InvalidRates(f"{key} tiene demasiados decimales")
     return int(picousd)
 

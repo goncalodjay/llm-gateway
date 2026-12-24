@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from llm_gateway.pricing.rates import exact_decimal
 from llm_gateway.pricing.spend import Subscription
 
 DEFAULT_PORT = 8377
@@ -71,10 +72,10 @@ class Config:
 
 def load_config(file: Path) -> Config:
     try:
-        settings = tomllib.loads(file.read_text(encoding="utf-8"), parse_float=Decimal)
+        settings = tomllib.loads(file.read_text(encoding="utf-8"), parse_float=exact_decimal)
     except FileNotFoundError:
         settings = {}
-    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
+    except ValueError as error:
         raise ConfigError(f"{file} no es un TOML válido: {error}") from error
 
     port = settings.get("port", DEFAULT_PORT)

@@ -39,16 +39,17 @@ async def test_editing_the_rates_changes_only_the_calls_that_follow(provider, ga
     after = await call(provider, gateway, agent, "claude-opus-5-6", 2)
     assert (before["cost_picousd"], after["cost_picousd"]) == (4 * 10**9, 5 * 10**9)
 
-    gateway.rates_file.write_text("[models\n")
-    broken = await call(provider, gateway, agent, "claude-opus-5-6", 3)
-    assert broken["cost_picousd"] == 5 * 10**9
+    for count, broken in enumerate(("x = 1e99999999999999999999\n", "[models\n"), start=3):
+        gateway.rates_file.write_text(broken)
+        priced = await call(provider, gateway, agent, "claude-opus-5-6", count)
+        assert priced["cost_picousd"] == 5 * 10**9
     assert "line 1" in (gateway.state / "gateway.log").read_text()
     result = await gateway.run("reprice")
     assert (result.returncode, "rates.toml" in result.stderr) == (1, True)
 
     await gateway.stop()
     await gateway.start()
-    assert (await call(provider, gateway, agent, "claude-opus-5-6", 4))["cost_picousd"] == 4 * 10**9
+    assert (await call(provider, gateway, agent, "claude-opus-5-6", 5))["cost_picousd"] == 4 * 10**9
     assert gateway.rates_file.read_text() == "[models\n"
     (first,) = gateway.query(f"SELECT * FROM calls WHERE id = '{before['id']}'")
     assert first["cost_picousd"] == 4 * 10**9
@@ -81,10 +82,17 @@ async def test_calls_of_previous_versions_get_a_cost(provider, gateway, version)
         add_call(old, "a" * 40, {}, message)
         add_call(old, "b" * 40, {}, None, outcome="incomplete", interpreted=None)
         if version == 2:
+            add_call(old, "c" * 40, {}, message)
             old.executescript(MIGRATIONS[1] + "PRAGMA user_version = 2;")
+            old.executescript(
+                "UPDATE calls SET breakdown_pending = 0;"
+                f"UPDATE calls SET output_tokens = 0 WHERE id = '{'a' * 40}';"
+            )
     await gateway.start()
-    calls = await gateway.rows("SELECT * FROM calls WHERE breakdown_pending = 0 ORDER BY id", 2)
+    calls = await gateway.rows("SELECT * FROM calls WHERE breakdown_pending = 0 "
+        " AND (cost_picousd IS NOT NULL OR cost_missing IS NOT NULL) ORDER BY id", 1 + version)
     assert [(row["cost_picousd"], row["cost_missing"]) for row in calls] == [
         (8 * 10**9, None),
         (None, "unknown_tokens"),
-    ]
+        (None, "unknown_tokens"),
+    ][: 1 + version]

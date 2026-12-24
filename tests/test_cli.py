@@ -18,6 +18,7 @@ async def test_a_busy_port_is_reported(gateway):
     ("settings", "complaint"),
     [
         ("port = ", "no es un TOML válido"),
+        ("x = 1e99999999999999999999", "número fuera de rango"),
         ("port = 'ocho'", "port debe ser un número"),
         ("[agents.claude]\nupstream = 'ftp://x'", "agents.claude.upstream"),
         ("[agents]\nclaude = 3", "agents.claude.upstream"),
