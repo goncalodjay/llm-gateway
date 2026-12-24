@@ -44,7 +44,7 @@ class Gateway:
     def launch(self) -> subprocess.Popen[str]:
         return subprocess.Popen(
             self._command("serve", "--port", str(self.port)),
-            env=self._environment(),
+            env=self.environment(),
             stderr=subprocess.PIPE,
             text=True,
         )
@@ -56,7 +56,7 @@ class Gateway:
         return await asyncio.to_thread(
             subprocess.run,
             self._command(*arguments),
-            env=self._environment(),
+            env=self.environment(),
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -66,7 +66,7 @@ class Gateway:
     def _command(self, *arguments: str) -> list[str]:
         return [sys.executable, "-m", "llm_gateway.cli", *arguments]
 
-    def _environment(self) -> dict[str, str]:
+    def environment(self) -> dict[str, str]:
         inherited = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
         return inherited | {
             "HOME": str(self.user_home),

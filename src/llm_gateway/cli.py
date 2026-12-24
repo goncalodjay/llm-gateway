@@ -20,6 +20,7 @@ from llm_gateway.reprice import CannotReprice, reprice
 from llm_gateway.server import serve
 from llm_gateway.service.systemd import ServiceError
 from llm_gateway.show import SHORTEST_PREFIX, CannotShow, show
+from llm_gateway.tui import CannotOpenTui, open_tui
 
 CONTROLS_JSON_LEAVES_RAW = re.compile("[\x7f-\x9f]")
 
@@ -31,6 +32,7 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     serve_command = commands.add_parser("serve", help="arranca el gateway")
     serve_command.add_argument("--port", type=_port, help="puerto local (por defecto 8377)")
+    commands.add_parser("tui", help="abre la interfaz de terminal")
     show_command = commands.add_parser(
         "show", help="muestra una sesión, una consulta o una llamada"
     )
@@ -43,6 +45,8 @@ def main() -> int:
         return _show(arguments.hash, arguments.part)
     if arguments.command == "reprice":
         return _reprice()
+    if arguments.command == "tui":
+        return _tui()
     if arguments.command == "serve":
         return _serve(arguments.port)
     return _manage(arguments)
@@ -118,6 +122,17 @@ def _reprice() -> int:
     except CannotReprice as error:
         return _fail(str(error))
     print(f"Llamadas con precio nuevo: {result.resolved}. Siguen sin tarifa: {result.remaining}.")
+    return 0
+
+
+def _tui() -> int:
+    paths = Paths.from_environment()
+    try:
+        open_tui(paths, load_config(paths.config_file).port)
+    except (ConfigError, CannotOpenTui) as error:
+        return _fail(str(error))
+    except OSError as error:
+        return _fail(f"No se pudo acceder a {error.filename}: {error.strerror}")
     return 0
 
 

@@ -7,7 +7,7 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 2. `proxy` la reenvía al proveedor y devuelve cada fragmento de la respuesta en cuanto llega, mientras guarda una copia en memoria.
 3. Al terminar, la copia pasa a la cola de `recording`. Un hilo propio la interpreta, oculta los secretos, extrae modelo, tokens, tiempos y herramientas pedidas, calcula su coste, la escribe en SQLite y la asigna a su sesión y su consulta.
 
-La API de lectura (`/api/v1`) sirve esos datos a la TUI. `llm-gateway show` lee esa base directamente, en solo lectura y aunque el gateway esté parado.
+La API de lectura (`/api/v1`) sirve esos datos a la TUI (`tui/`, en TypeScript con OpenTUI sobre Bun), que `llm-gateway tui` abre. `llm-gateway show` lee esa base directamente, en solo lectura y aunque el gateway esté parado.
 
 ## Carpetas
 - `src/llm_gateway/cli.py`: comandos. Sin reglas propias.
@@ -19,6 +19,9 @@ La API de lectura (`/api/v1`) sirve esos datos a la TUI. `llm-gateway show` lee 
 - `src/llm_gateway/commands.py`: comandos `connect`, `disconnect`, `status` y `service`: textos, confirmación y códigos de salida.
 - `src/llm_gateway/agents/`: conexión reversible de cada agente. `claude_code.py` sabe dónde está su configuración, `json_text.py` la edita, `connection.py` conecta y desconecta y `registry.py` guarda las conexiones y el destino de cada agente.
 - `src/llm_gateway/service/`: unidad de systemd y comprobación de que el gateway responde.
+- `src/llm_gateway/tui.py`: abre la TUI con Bun y le pasa la dirección, el archivo del token y el de configuración.
+- `tui/src/`: proyecto Bun aparte. `main.tsx` abre y cierra el terminal; `app.tsx` tiene el periodo, la pantalla y las teclas comunes; `screens/`, cada pantalla; `api/`, el cliente HTTP y los tipos de las respuestas; `use-live.ts` y `refresher.ts`, cuándo se recargan los datos; `format.ts`, `text.ts`, `chart.ts` y `list-position.ts`, lógica pura de presentación.
+- `tui/tests/`: dibuja la TUI en memoria contra el gateway real. `tests/support/seed.py` llena su base.
 - `src/llm_gateway/files.py`: sustitución atómica de archivos.
 - `src/llm_gateway/config.py`: rutas de archivos y `config.toml`.
 - `src/llm_gateway/proxy/`: servidor y cliente HTTP, y las cabeceras que se reenvían.
@@ -34,6 +37,7 @@ La API de lectura (`/api/v1`) sirve esos datos a la TUI. `llm-gateway show` lee 
 - `cli` -> `server` -> `proxy`, `recording` y `api`. `cli` -> `show` y `reprice` -> `storage`, `sessions`, `formats` y `pricing`.
 - `api` y `show` -> `views` -> `storage`, `sessions`, `formats` y `pricing`. `api` no escribe en la base; de `recording` solo usa los nombres de los avisos.
 - `cli` -> `commands` -> `agents`, `service` y `storage`. `agents` -> `config` y `files`; `service` -> `files`. Desconectar no usa la base: debe funcionar aunque esté dañada.
+- `cli` -> `tui.py` -> `config`. `tui/` solo conoce la API HTTP: no lee la base ni busca por su cuenta los archivos del gateway.
 - `proxy` -> `api/errors.py` (forma de los errores bajo `/api/v1`), `agents/registry.py` (a qué dirección reenvía), `recording` (le entrega las llamadas) y `formats` (qué compresiones se saben leer).
 - `recording` -> `formats`, `sessions` y `storage`. `storage` -> `sessions` -> `formats`. `storage` usa los tipos de `recording` (`call`, `content`) y de `formats` (`breakdown`).
 - `recording`, `storage` y `config` -> `pricing` -> `formats`.
@@ -55,6 +59,8 @@ La API de lectura (`/api/v1`) sirve esos datos a la TUI. `llm-gateway show` lee 
 - Archivos con permisos 0600 y directorios 0700.
 - El esquema solo cambia añadiendo una migración al final de `MIGRATIONS`.
 - `uv run pytest` arranca el gateway como proceso real contra un proveedor local, con archivos temporales. `uv run pytest -m property` ejecuta aparte las propiedades críticas con entradas generadas.
+- En `tui/`, `bun test` y `bunx tsc --noEmit`. `@opentui/core` y `@opentui/react` van fijados en la misma versión exacta: cambian a menudo de forma incompatible.
+- La TUI neutraliza los caracteres de control de todo texto al recibirlo (`api/client.ts`), no al dibujarlo. Cada línea se compone con `text.ts`, que mide el ancho real de los caracteres.
 - Las expresiones de `recording/secrets.py` y `sessions/` retienen el GIL: deben tardar un tiempo lineal con cualquier texto, o frenan también el reenvío.
 
 ## Decisiones
@@ -95,3 +101,6 @@ La API de lectura (`/api/v1`) sirve esos datos a la TUI. `llm-gateway show` lee 
 - **A35. Los totales por periodo salen del índice `calls_usage`, impuesto con `INDEXED BY`.** Contiene todas las columnas que se suman; sin imponerlo, SQLite elegía otro índice y tardaba 8 s con 100.000 llamadas.
 - **A36. La latencia mediana solo cuenta las llamadas correctas.** Los errores y las cancelaciones terminan antes o después de lo habitual.
 - **A37. La conexión de `/events` usa un búfer de envío pequeño.** Con el normal, el sistema retiene megabytes de avisos y un cliente parado no se desconectaría hasta mucho después de acumular 1000.
+- **A38. La TUI se abre desde su propia carpeta y sin proxy.** Bun ejecuta lo que indique el `bunfig.toml` de la carpeta actual, que puede ser de cualquier proyecto, y enviaría el token al proxy de `HTTP_PROXY` aunque la dirección sea local.
+- **A39. Un aviso de `/events` solo indica que hay que recargar.** La TUI pide de nuevo la pantalla entera, como mucho una vez por segundo y nunca dos a la vez. Así, perder avisos o la conexión no deja cifras erróneas: al volver a conectar, recarga.
+- **A40. La selección de una lista sigue al elemento, no a su posición.** El orden cambia con cada llamada; por posición, Enter abriría otro agente.
