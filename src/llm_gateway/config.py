@@ -56,6 +56,14 @@ class Paths:
     def log(self) -> Path:
         return self.state / "gateway.log"
 
+    @property
+    def connections(self) -> Path:
+        return self.state / "connections.json"
+
+    @property
+    def backups(self) -> Path:
+        return self.state / "backups"
+
     def create_private_directories(self) -> None:
         for directory in (self.config, self.data, self.state):
             directory.mkdir(parents=True, exist_ok=True)
@@ -150,8 +158,18 @@ def _date(key: str, value: object) -> date:
 
 def _upstream(file: Path, agent: str, settings: object, default: str) -> str:
     upstream = settings.get("upstream", default) if isinstance(settings, dict) else None
-    if isinstance(upstream, str):
-        parts = urlsplit(upstream)
-        if parts.scheme in ("http", "https") and parts.hostname and not parts.query:
-            return upstream.rstrip("/")
-    raise ConfigError(f"{file}: agents.{agent}.upstream debe ser una dirección http o https")
+    valid = valid_upstream(upstream)
+    if valid is None:
+        raise ConfigError(f"{file}: agents.{agent}.upstream debe ser una dirección http o https")
+    return valid
+
+
+def valid_upstream(address: object) -> str | None:
+    if not isinstance(address, str):
+        return None
+    try:
+        parts = urlsplit(address)
+    except ValueError:
+        return None
+    usable = parts.scheme in ("http", "https") and parts.hostname and not parts.query
+    return address.rstrip("/") if usable else None

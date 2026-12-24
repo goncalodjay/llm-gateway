@@ -8,6 +8,7 @@ from aiohttp import web
 from multidict import CIMultiDict
 from yarl import URL
 
+from llm_gateway.agents.registry import Destinations
 from llm_gateway.proxy.headers import request_headers, response_headers
 from llm_gateway.recording.call import Arrival, Call, UnredactedExchange
 from llm_gateway.recording.recorder import Recorder
@@ -19,14 +20,14 @@ UNREACHABLE = "llm-gateway: no se pudo contactar con el proveedor"
 INFERENCE_ROUTES = {"claude": "/v1/messages"}
 HEADERS_AIOHTTP_WOULD_ADD = ("User-Agent", "Accept", "Accept-Encoding", "Content-Type")
 
-_UPSTREAMS = web.AppKey("upstreams", dict[str, str])
+_DESTINATIONS = web.AppKey("destinations", Destinations)
 _RECORDER = web.AppKey("recorder", Recorder)
 _SESSION = web.AppKey("session", aiohttp.ClientSession)
 
 
-def create_app(port: int, upstreams: dict[str, str], recorder: Recorder) -> web.Application:
+def create_app(port: int, destinations: Destinations, recorder: Recorder) -> web.Application:
     app = web.Application(middlewares=[_only_local_hosts(port)], client_max_size=0)
-    app[_UPSTREAMS] = upstreams
+    app[_DESTINATIONS] = destinations
     app[_RECORDER] = recorder
     app.cleanup_ctx.append(_client_session)
     app.on_response_prepare.append(_drop_added_headers)
@@ -88,7 +89,7 @@ async def _drop_added_headers(request: web.Request, response: web.StreamResponse
 
 async def _forward(request: web.Request) -> web.StreamResponse:
     agent = request.match_info["agent"]
-    upstream = request.app[_UPSTREAMS].get(agent)
+    upstream = request.app[_DESTINATIONS].of(agent)
     if upstream is None:
         return _error(404, "not_found_error", "llm-gateway: agente desconocido")
 

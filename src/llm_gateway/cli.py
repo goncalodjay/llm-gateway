@@ -8,11 +8,16 @@ import re
 import sys
 import traceback
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
+from llm_gateway.agents.claude_code import ADAPTERS
+from llm_gateway.agents.connection import CannotChange
+from llm_gateway.commands import connect, disconnect, manage_service, status
 from llm_gateway.config import ConfigError, Paths, load_config
 from llm_gateway.formats.breakdown import PART_NAMES
 from llm_gateway.reprice import CannotReprice, reprice
 from llm_gateway.server import serve
+from llm_gateway.service.systemd import ServiceError
 from llm_gateway.show import SHORTEST_PREFIX, CannotShow, show
 
 CONTROLS_JSON_LEAVES_RAW = re.compile("[\x7f-\x9f]")
@@ -30,13 +35,51 @@ def main() -> int:
     )
     show_command.add_argument("hash", type=_hash_prefix, help="hash o su comienzo")
     show_command.add_argument("--part", choices=PART_NAMES, help="parte de la llamada")
+    _add_agent_commands(commands)
     commands.add_parser("reprice", help="pone precio a las llamadas que no tenían tarifa")
     arguments = parser.parse_args()
     if arguments.command == "show":
         return _show(arguments.hash, arguments.part)
     if arguments.command == "reprice":
         return _reprice()
-    return _serve(arguments.port)
+    if arguments.command == "serve":
+        return _serve(arguments.port)
+    return _manage(arguments)
+
+
+def _add_agent_commands(commands) -> None:
+    connect = commands.add_parser("connect", help="hace que un agente use el gateway")
+    connect.add_argument("agent", choices=ADAPTERS)
+    disconnect = commands.add_parser(
+        "disconnect", help="devuelve un agente a su conexión anterior"
+    )
+    target = disconnect.add_mutually_exclusive_group(required=True)
+    target.add_argument("agent", nargs="?", choices=ADAPTERS)
+    target.add_argument("--all", action="store_true", help="todos los agentes y perfiles")
+    for command in (connect, disconnect):
+        command.add_argument("--config-dir", type=Path, help="carpeta de configuración del agente")
+        command.add_argument("--yes", action="store_true", help="no pide confirmación")
+    commands.add_parser("status", help="muestra el servicio y los agentes conectados")
+    service = commands.add_parser("service", help="instala o quita el servicio del sistema")
+    service.add_argument("action", choices=("install", "uninstall"))
+
+
+def _manage(arguments: argparse.Namespace) -> int:
+    os.umask(0o077)
+    try:
+        match arguments.command:
+            case "connect":
+                return connect(arguments.agent, arguments.config_dir, arguments.yes)
+            case "disconnect":
+                return disconnect(arguments.agent, arguments.config_dir, arguments.yes)
+            case "status":
+                return status()
+            case _:
+                return manage_service(arguments.action)
+    except (ConfigError, CannotChange, ServiceError) as error:
+        return _fail(str(error))
+    except OSError as error:
+        return _fail(f"No se pudo acceder a {error.filename}: {error.strerror}")
 
 
 def _port(text: str) -> int:
