@@ -1,7 +1,7 @@
 import json
 from typing import Any
 
-from tests.support.provider import answers, event, message_events, streams
+from tests.support.provider import answers, event, streams
 
 USAGE = {
     "input_tokens": 12,
@@ -73,9 +73,3 @@ def _sent(index: int, block: dict[str, Any]) -> list[bytes]:
         *(event("content_block_delta", index=index, delta=delta) for delta in deltas),
         event("content_block_stop", index=index),
     ]
-
-
-def with_output_counts(*counts: int):
-    start, *content, _, stop = message_events("Hola")
-    updates = [event("message_delta", delta={}, usage={"output_tokens": n}) for n in counts]
-    return streams(start, *content, *updates, stop)

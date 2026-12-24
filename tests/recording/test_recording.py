@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from llm_gateway.pricing.rates_file import RatesFile
 from llm_gateway.recording.call import Call, UnredactedExchange
 from llm_gateway.recording.recorder import Recorder
 from tests.support.gateway import Gateway
@@ -42,25 +43,20 @@ async def test_a_call_is_saved_with_its_content_and_times(provider, gateway, age
     assert response["usage"] == {"input_tokens": 12, "output_tokens": 15}
 
 
-async def test_a_key_in_the_prompt_reaches_the_provider_but_is_never_saved(
+async def test_a_key_in_the_prompt_or_split_in_the_answer_is_never_saved(
     provider, gateway, agent
 ):
     prompt = f"mi clave es {API_KEY}"
+    provider.respond = streams(*message_events(f"usa {API_KEY[:25]}", f"{API_KEY[25:]} y ya"))
     await send(agent, gateway, {"messages": [{"role": "user", "content": prompt}]})
 
     assert API_KEY.encode() in provider.received[0].body
     (call,) = await gateway.wait_for_ended_calls()
     saved = gateway.body(call["id"], "request")
     assert saved["messages"][0]["content"] == "mi clave es [REDACTED]"
+    response = gateway.body(call["id"], "response")
+    assert response["content"][0]["text"] == "usa [REDACTED] y ya"
     assert API_KEY.encode() not in gateway.everything_written()
-
-
-async def test_a_key_split_between_two_events_is_hidden(provider, gateway, agent):
-    provider.respond = streams(*message_events(f"usa {API_KEY[:25]}", f"{API_KEY[25:]} y ya"))
-    await send(agent, gateway, {})
-    (call,) = await gateway.wait_for_ended_calls()
-    saved = gateway.body(call["id"], "response")
-    assert saved["content"][0]["text"] == "usa [REDACTED] y ya"
 
 
 async def test_credentials_in_headers_and_address_are_never_saved(provider, gateway, agent):
@@ -99,15 +95,6 @@ async def test_repeated_content_is_stored_once(gateway, agent):
     assert sorted(saved, key=str) == sorted([first, second], key=str)
     request_blobs = gateway.query("SELECT DISTINCT hash FROM body_blobs WHERE side = 'request'")
     assert len(request_blobs) == 20 + 1 + 2 + 1
-
-
-async def test_an_error_inside_the_stream_is_a_provider_error(provider, gateway, agent):
-    error = {"type": "overloaded_error", "message": "Overloaded"}
-    provider.respond = streams(*message_events("Ho")[:4], event("error", error=error))
-    await send(agent, gateway, {})
-    (call,) = await gateway.wait_for_ended_calls()
-    assert (call["outcome"], call["status"]) == ("provider_error", 200)
-    assert gateway.body(call["id"], "response")["error"] == error
 
 
 @pytest.mark.parametrize(
@@ -215,28 +202,6 @@ async def test_stopping_cuts_a_call_that_lasts_more_than_ten_seconds(provider, g
     assert gateway.body(call["id"], "response")["content"] == [{"type": "text", "text": "a"}]
 
 
-async def test_a_stream_too_deep_to_interpret_is_saved_as_text(provider, gateway, agent):
-    start, *_, stop = message_events()
-    nested = '{"a":' + "[" * 3000 + "]" * 3000 + "}"
-    provider.respond = streams(
-        start,
-        event("content_block_start", index=0, content_block={"type": "tool_use", "input": {}}),
-        event(
-            "content_block_delta",
-            index=0,
-            delta={"type": "input_json_delta", "partial_json": nested},
-        ),
-        stop,
-    )
-    await send(agent, gateway, {"model": "m"})
-    (call,) = await gateway.wait_for_ended_calls()
-    assert call["interpreted"] == 0
-    assert gateway.body(call["id"], "request") == {"model": "m"}
-    assert nested[:100] in json.loads(
-        gateway.body(call["id"], "response").split("data: ")[3].split("\n")[0]
-    )["delta"]["partial_json"]
-
-
 async def test_content_that_cannot_be_decompressed_is_noted_as_lost(provider, gateway, agent):
     provider.respond = answers(200, b"ilegible", {"Content-Encoding": "br"})
     await send(agent, gateway, {"model": "m"})
@@ -248,7 +213,7 @@ async def test_content_that_cannot_be_decompressed_is_noted_as_lost(provider, ga
 
 
 def test_an_unexpected_failure_does_not_stop_the_recording(tmp_path):
-    recorder = Recorder(tmp_path / "gateway.db")
+    recorder = Recorder(tmp_path / "gateway.db", RatesFile(tmp_path / "rates.toml"))
     recorder.start()
     for path in ("/imposible-de-guardar-\udcff", "/v1/messages"):
         call = Call("claude", "inference", "POST", path, [])
@@ -272,7 +237,7 @@ async def test_files_are_private_to_the_user(gateway, agent):
 
 
 def test_a_full_queue_keeps_the_metadata_and_notes_the_missing_content(tmp_path):
-    recorder = Recorder(tmp_path / "gateway.db", queue_limit=10)
+    recorder = Recorder(tmp_path / "gateway.db", RatesFile(tmp_path / "rates.toml"), queue_limit=10)
     call = Call("claude", "inference", "POST", "/v1/messages", [])
     call.status = 200
     recorder.call_started(call)

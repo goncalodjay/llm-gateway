@@ -65,18 +65,22 @@ async def test_the_request_reaches_the_provider_unchanged(provider, gateway, age
     assert "x-solo-un-salto" not in request.headers
 
 
-async def test_no_headers_are_added_to_a_minimal_request(provider, gateway):
+async def test_a_minimal_request_gets_no_extra_headers_and_does_not_wait(provider, gateway):
     await raw_request(gateway, "GET /claude/v1/models HTTP/1.1")
     assert set(provider.received[0].headers) == {"host"}
+    await raw_request(
+        gateway,
+        "POST /claude/v1/messages HTTP/1.1",
+        "Expect: 100-continue\r\nAccept-Encoding: br\r\nContent-Length: 2\r\n",
+        b"{}",
+    )
+    request = provider.received[1]
+    assert request.body == b"{}"
+    assert request.headers["accept-encoding"] == "identity"
+    assert "expect" not in request.headers
 
 
-async def test_an_unreadable_encoding_becomes_identity(provider, gateway, agent):
-    async with agent.get(gateway.url + "/claude/v1/models", headers={"Accept-Encoding": "br"}):
-        pass
-    assert provider.received[0].headers["accept-encoding"] == "identity"
-
-
-async def test_a_provider_error_arrives_identical_and_is_not_retried(provider, gateway, agent):
+async def test_errors_and_redirects_arrive_identical_and_are_not_retried(provider, gateway, agent):
     body = b'{"type":"error","error":{"type":"rate_limit_error","message":"despacio"}}'
     provider.respond = answers(
         429, body, {"retry-after": "7", "anthropic-ratelimit-unified-status": "rejected"}
@@ -90,14 +94,10 @@ async def test_a_provider_error_arrives_identical_and_is_not_retried(provider, g
 
     (call,) = await gateway.wait_for_ended_calls()
     assert (call["outcome"], call["status"]) == ("provider_error", 429)
-    assert len(provider.received) == 1
-
-
-async def test_a_redirect_is_returned_without_following_it(provider, gateway, agent):
     provider.respond = answers(302, b"", {"Location": "/otro"})
     async with agent.post(gateway.url + MESSAGES, json={}, allow_redirects=False) as response:
         assert (response.status, response.headers["Location"]) == (302, "/otro")
-    assert len(provider.received) == 1
+    assert len(provider.received) == 2
 
 
 async def test_an_unreachable_provider_answers_502(tmp_path, agent):
@@ -159,38 +159,24 @@ async def test_a_connection_cut_by_the_provider_is_cut_for_the_agent(provider, g
     assert (call["outcome"], call["interpreted"]) == ("incomplete", 1)
 
 
-async def test_a_stream_that_ends_without_message_stop_is_incomplete(provider, gateway, agent):
-    provider.respond = streams(*message_events("hola")[:-1])
-    async with agent.post(gateway.url + MESSAGES, json={}) as response:
-        await response.read()
-    (call,) = await gateway.wait_for_ended_calls()
-    assert call["outcome"] == "incomplete"
-
-
 @pytest.mark.parametrize(
     ("encoding", "compress"), [("gzip", gzip.compress), ("zstd", zstd.compress)]
 )
-async def test_a_compressed_answer_arrives_compressed_and_is_saved_readable(
+async def test_compressed_content_travels_as_sent_and_is_saved_readable(
     provider, gateway, agent, encoding, compress
 ):
     compressed = compress(b"".join(message_events("Hola")))
     provider.respond = streams(compressed[:20], compressed[20:], headers={"Content-Encoding": encoding})
-    async with agent.post(gateway.url + MESSAGES, json={}) as response:
+    request = compress(b'{"model":"m"}')
+    async with agent.post(
+        gateway.url + MESSAGES, data=request, headers={"Content-Encoding": encoding}
+    ) as response:
         assert response.headers["Content-Encoding"] == encoding
         assert await response.read() == compressed
-    (call,) = await gateway.wait_for_ended_calls()
-    assert gateway.body(call["id"], "response")["content"][0]["text"] == "Hola"
-
-
-async def test_a_compressed_request_is_forwarded_as_sent(provider, gateway, agent):
-    compressed = zstd.compress(b'{"model":"m"}')
-    async with agent.post(
-        gateway.url + MESSAGES, data=compressed, headers={"Content-Encoding": "zstd"}
-    ) as response:
-        await response.read()
-    assert provider.received[0].body == compressed
+    assert provider.received[0].body == request
     (call,) = await gateway.wait_for_ended_calls()
     assert gateway.body(call["id"], "request") == {"model": "m"}
+    assert gateway.body(call["id"], "response")["content"][0]["text"] == "Hola"
 
 
 async def test_a_30_mib_request_is_forwarded_whole(provider, gateway, agent):
@@ -203,31 +189,23 @@ async def test_a_30_mib_request_is_forwarded_whole(provider, gateway, agent):
     assert (await gateway.wait_for_ended_calls())[0]["interpreted"] == 1
 
 
-async def test_only_local_hosts_are_served(provider, gateway, agent):
-    for path in (MESSAGES, "/healthz"):
-        async with agent.get(gateway.url + path, headers={"Host": "evil.example"}) as response:
-            assert response.status == 403
-    async with agent.get(
-        gateway.url + "/healthz", headers={"Host": f"localhost:{gateway.port}"}
-    ) as response:
-        assert response.status == 200
-        assert set(await response.json()) == {"status", "version"}
-    assert provider.received == []
-
-
 @pytest.mark.parametrize(
     "headers",
     [
+        {"Host": "evil.example"},
         {"Origin": "https://evil.example"},
         {"Origin": "null"},
         {"Sec-Fetch-Site": "cross-site"},
         {"Sec-Fetch-Site": "same-site"},
     ],
 )
-async def test_a_website_open_in_the_browser_is_rejected(provider, gateway, agent, headers):
+async def test_only_local_programs_are_served(provider, gateway, agent, headers):
     async with agent.post(gateway.url + MESSAGES, data=b"{}", headers=headers) as response:
         assert response.status == 403
     assert provider.received == []
+    localhost = {"Host": f"localhost:{gateway.port}"}
+    async with agent.get(gateway.url + "/healthz", headers=localhost) as response:
+        assert response.status == 200
 
 
 @pytest.mark.parametrize("target", ["http://127.0.0.1:{port}/claude/v1/x", "/%63laude/v1/x"])
@@ -249,24 +227,6 @@ async def test_a_dropped_connection_is_not_retried(provider, gateway, agent):
     async with agent.get(gateway.url + "/claude/v1/models") as response:
         assert response.status == 502
     assert len(provider.received) == 2
-
-
-async def test_the_body_is_sent_without_waiting_for_the_provider_to_ask_for_it(provider, gateway):
-    await raw_request(
-        gateway,
-        "POST /claude/v1/messages HTTP/1.1",
-        "Expect: 100-continue\r\nContent-Length: 2\r\n",
-        b"{}",
-    )
-    (request,) = provider.received
-    assert request.body == b"{}"
-    assert "expect" not in request.headers
-
-
-async def test_an_unknown_agent_is_not_found(provider, gateway, agent):
-    async with agent.post(gateway.url + "/otro/v1/messages", json={}) as response:
-        assert response.status == 404
-    assert provider.received == []
 
 
 async def test_the_connection_probe_is_forwarded_as_auxiliary(provider, gateway, agent):

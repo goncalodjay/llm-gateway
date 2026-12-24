@@ -11,6 +11,7 @@ from logging.handlers import RotatingFileHandler
 
 from llm_gateway.config import ConfigError, Paths, load_config
 from llm_gateway.formats.breakdown import PART_NAMES
+from llm_gateway.reprice import CannotReprice, reprice
 from llm_gateway.server import serve
 from llm_gateway.show import SHORTEST_PREFIX, CannotShow, show_call
 
@@ -27,9 +28,12 @@ def main() -> int:
     show_command = commands.add_parser("show", help="muestra una llamada registrada")
     show_command.add_argument("hash", type=_call_prefix, help="hash de la llamada o su comienzo")
     show_command.add_argument("--part", choices=PART_NAMES, help="contenido que se muestra")
+    commands.add_parser("reprice", help="pone precio a las llamadas que no tenían tarifa")
     arguments = parser.parse_args()
     if arguments.command == "show":
         return _show(arguments.hash, arguments.part)
+    if arguments.command == "reprice":
+        return _reprice()
     return _serve(arguments.port)
 
 
@@ -58,6 +62,16 @@ def _show(id_prefix: str, part: str | None) -> int:
         sys.stdout.buffer.flush()
     except BrokenPipeError:
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    return 0
+
+
+def _reprice() -> int:
+    os.umask(0o077)
+    try:
+        result = reprice(Paths.from_environment())
+    except CannotReprice as error:
+        return _fail(str(error))
+    print(f"Llamadas con precio nuevo: {result.resolved}. Siguen sin tarifa: {result.remaining}.")
     return 0
 
 

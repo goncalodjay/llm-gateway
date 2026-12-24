@@ -52,8 +52,11 @@ def complete_call(exchange: UnredactedExchange) -> Interpretation:
     )
 
 
-def break_down_saved(request: Any, response: Any, *, was_interpreted: bool) -> Breakdown:
-    output_confirmed = isinstance(response, dict) and response.get("stop_reason") is not None
+def break_down_saved(
+    request: Any, response: Any, *, was_interpreted: bool, output_known: bool
+) -> Breakdown:
+    stopped = isinstance(response, dict) and response.get("stop_reason") is not None
+    output_confirmed = output_known or stopped
     breakdown = break_down(request, response, output_confirmed=output_confirmed)
     return replace(breakdown, recognized=was_interpreted and breakdown.recognized)
 

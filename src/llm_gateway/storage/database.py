@@ -1,12 +1,14 @@
 import json
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from compression import zstd
-from dataclasses import asdict
+from dataclasses import asdict, fields
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from llm_gateway.formats.breakdown import Breakdown
+from llm_gateway.formats.breakdown import Breakdown, Tokens
+from llm_gateway.pricing.cost import Cost
+from llm_gateway.pricing.spend import AgentCost
 from llm_gateway.recording.call import Call, Gap
 from llm_gateway.recording.content import StoredBody, rebuild
 
@@ -81,7 +83,29 @@ MIGRATIONS = (
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX tool_uses_by_name ON tool_uses (name);
     """,
+    """
+    ALTER TABLE calls ADD COLUMN speed TEXT;
+    ALTER TABLE calls ADD COLUMN inference_geo TEXT;
+    ALTER TABLE calls ADD COLUMN cost_picousd INTEGER;
+    ALTER TABLE calls ADD COLUMN cost_missing TEXT CHECK (cost_missing IN
+        ('no_rate', 'unknown_tokens'));
+    ALTER TABLE calls ADD COLUMN applied_rate TEXT;
+    UPDATE calls SET breakdown_pending = 1 WHERE kind = 'inference' AND interpreted IS NOT NULL;
+    UPDATE calls SET cost_missing = 'unknown_tokens'
+        WHERE kind = 'inference' AND interpreted IS NULL AND outcome != 'in_progress';
+    CREATE INDEX calls_without_rate ON calls (id) WHERE cost_missing = 'no_rate';
+    """,
 )
+
+
+INTERRUPT = """
+    UPDATE calls SET
+        outcome = 'incomplete',
+        cost_missing = CASE kind WHEN 'inference' THEN 'unknown_tokens' END
+    WHERE outcome = 'in_progress'
+"""
+
+type Access = Literal["own", "update", "read"]
 
 
 class NewerDatabase(Exception):
@@ -97,16 +121,16 @@ class DamagedContent(Exception):
 
 
 class Database:
-    def __init__(self, file: Path, *, read_only: bool = False) -> None:
-        mode = "ro" if read_only else "rwc"
+    def __init__(self, file: Path, *, access: Access = "own") -> None:
+        mode = {"own": "rwc", "update": "rw", "read": "ro"}[access]
         self._connection = sqlite3.connect(
             f"{file.absolute().as_uri()}?mode={mode}", uri=True, isolation_level=None, timeout=5
         )
         try:
-            if read_only:
-                self._require_current_version()
-            else:
+            if access == "own":
                 self._prepare()
+            else:
+                self._require_current_version()
         except BaseException:
             self._connection.close()
             raise
@@ -115,9 +139,7 @@ class Database:
         self._connection.close()
 
     def interrupt_unfinished_calls(self) -> None:
-        self._connection.execute(
-            "UPDATE calls SET outcome = 'incomplete' WHERE outcome = 'in_progress'"
-        )
+        self._connection.execute(INTERRUPT)
 
     def save_started(self, call: Call) -> None:
         with self._transaction():
@@ -126,26 +148,66 @@ class Database:
     def save_finished(self, call: Call, bodies: dict[str, StoredBody]) -> None:
         with self._transaction():
             self._save_call(call)
-            if call.breakdown is not None:
-                self._write_breakdown(call.id, call.breakdown)
             for side, body in bodies.items():
                 self._save_body(call.id, side, body)
 
-    def calls_without_breakdown(self, limit: int) -> list[tuple[str, bool]]:
+    def calls_without_breakdown(self, limit: int) -> list[tuple[str, bool, bool]]:
         rows = self._connection.execute(
-            "SELECT id, interpreted FROM calls WHERE breakdown_pending = 1"
+            "SELECT id, interpreted, output_tokens IS NOT NULL FROM calls WHERE breakdown_pending = 1"
             " ORDER BY started_at DESC LIMIT ?",
             (limit,),
         )
-        return [(call_id, bool(interpreted)) for call_id, interpreted in rows]
+        return [
+            (call_id, bool(interpreted), bool(output_known))
+            for call_id, interpreted, output_known in rows
+        ]
 
-    def save_breakdown(self, call_id: str, breakdown: Breakdown) -> None:
+    def save_breakdown(self, call_id: str, breakdown: Breakdown, cost: Cost) -> None:
         with self._transaction():
             self._write_breakdown(call_id, breakdown)
+            self._write_cost(call_id, cost)
             self._connection.execute(
                 "UPDATE calls SET interpreted = ?, breakdown_pending = 0 WHERE id = ?",
                 (breakdown.recognized, call_id),
             )
+
+    def give_up_breakdown(self, call_id: str) -> None:
+        self._connection.execute(
+            "UPDATE calls SET interpreted = 0, breakdown_pending = 0,"
+            " cost_missing = 'unknown_tokens' WHERE id = ?",
+            (call_id,),
+        )
+
+    def calls_without_rate(self, after: str, limit: int) -> dict[str, Breakdown]:
+        rows = self._rows(
+            "SELECT * FROM calls WHERE cost_missing = 'no_rate' AND id > ? ORDER BY id LIMIT ?",
+            (after, limit),
+        )
+        return {
+            row["id"]: Breakdown(
+                recognized=True,
+                requested_model=row["requested_model"],
+                response_model=row["response_model"],
+                tokens=Tokens(**{field.name: row[field.name] for field in fields(Tokens)}),
+                web_search_requests=row["web_search_requests"],
+                speed=row["speed"],
+                inference_geo=row["inference_geo"],
+            )
+            for row in rows
+        }
+
+    def save_missing_costs(self, costs: Mapping[str, Cost]) -> int:
+        with self._transaction():
+            return sum(self._write_cost(call_id, cost) for call_id, cost in costs.items())
+
+    def cost_by_agent(self, start_ms: int, end_ms: int) -> dict[str, AgentCost]:
+        rows = self._connection.execute(
+            "SELECT agent, coalesce(sum(cost_picousd), 0), sum(cost_picousd IS NULL) FROM calls"
+            " WHERE kind = 'inference' AND outcome != 'in_progress'"
+            " AND started_at >= ? AND started_at < ? GROUP BY agent",
+            (start_ms, end_ms),
+        )
+        return {agent: AgentCost(picousd, unpriced) for agent, picousd, unpriced in rows}
 
     def save_gaps(self, gaps: Iterable[Gap]) -> None:
         with self._transaction():
@@ -155,11 +217,7 @@ class Database:
                     " VALUES (?, ?, ?, ?)",
                     (gap.happened_at, gap.agent, gap.reason, gap.call_id),
                 )
-                self._connection.execute(
-                    "UPDATE calls SET outcome = 'incomplete'"
-                    " WHERE id = ? AND outcome = 'in_progress'",
-                    (gap.call_id,),
-                )
+                self._connection.execute(f"{INTERRUPT} AND id = ?", (gap.call_id,))
 
     def read_body(self, call_id: str, side: str) -> Any:
         body = self._connection.execute(
@@ -233,6 +291,10 @@ class Database:
                 json.dumps(call.response_headers),
             ),
         )
+        if call.breakdown is not None:
+            self._write_breakdown(call.id, call.breakdown)
+        if call.cost is not None:
+            self._write_cost(call.id, call.cost)
 
     def _write_breakdown(self, call_id: str, breakdown: Breakdown) -> None:
         values = {
@@ -240,6 +302,8 @@ class Database:
             "response_model": breakdown.response_model,
             "stop_reason": breakdown.stop_reason,
             "web_search_requests": breakdown.web_search_requests,
+            "speed": breakdown.speed,
+            "inference_geo": breakdown.inference_geo,
             **asdict(breakdown.tokens),
         }
         assignments = ", ".join(f"{column} = :{column}" for column in values)
@@ -254,6 +318,14 @@ class Database:
                 for position, tool in enumerate(breakdown.tool_uses)
             ],
         )
+
+    def _write_cost(self, call_id: str, cost: Cost) -> int:
+        rate = None if cost.rate is None else json.dumps(cost.rate_data)
+        return self._connection.execute(
+            "UPDATE calls SET cost_picousd = ?, cost_missing = ?, applied_rate = ?"
+            " WHERE id = ? AND cost_picousd IS NULL",
+            (cost.picousd, cost.missing, rate, call_id),
+        ).rowcount
 
     def _save_body(self, call_id: str, side: str, body: StoredBody) -> None:
         self._connection.execute(

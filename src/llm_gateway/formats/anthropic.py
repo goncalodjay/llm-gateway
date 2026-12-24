@@ -73,6 +73,8 @@ def break_down(request: Any, response: Any, *, output_confirmed: bool) -> Breakd
         stop_reason=_text(response.get("stop_reason")),
         tokens=_tokens(usage, output_confirmed),
         web_search_requests=_count(_object(usage.get("server_tool_use")), "web_search_requests"),
+        speed=_text(usage.get("speed")),
+        inference_geo=_text(usage.get("inference_geo")),
         tool_uses=tuple(
             ToolUse(_text(block.get("name")), _text(block.get("id")))
             for block in response["content"]

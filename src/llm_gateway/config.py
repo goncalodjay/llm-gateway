@@ -1,10 +1,18 @@
 import os
+import re
 import tomllib
 from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
+from llm_gateway.pricing.spend import Subscription
+
 DEFAULT_PORT = 8377
+AGENTS = ("claude", "codex", "opencode", "hermes", "pi")
+CURRENCY = re.compile("[A-Z]{3}")
 DEFAULT_UPSTREAMS = {"claude": "https://api.anthropic.com"}
 
 
@@ -36,6 +44,10 @@ class Paths:
         return self.config / "config.toml"
 
     @property
+    def rates_file(self) -> Path:
+        return self.config / "rates.toml"
+
+    @property
     def database(self) -> Path:
         return self.data / "gateway.db"
 
@@ -53,11 +65,13 @@ class Paths:
 class Config:
     port: int
     upstreams: dict[str, str]
+    subscriptions: tuple[Subscription, ...] = ()
+    metered_agents: frozenset[str] = frozenset()
 
 
 def load_config(file: Path) -> Config:
     try:
-        settings = tomllib.loads(file.read_text(encoding="utf-8"))
+        settings = tomllib.loads(file.read_text(encoding="utf-8"), parse_float=Decimal)
     except FileNotFoundError:
         settings = {}
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
@@ -76,7 +90,61 @@ def load_config(file: Path) -> Config:
             agent: _upstream(file, agent, agents.get(agent, {}), default)
             for agent, default in DEFAULT_UPSTREAMS.items()
         },
+        subscriptions=_subscriptions(file, settings.get("subscriptions", [])),
+        metered_agents=frozenset(
+            agent for agent in AGENTS if _billing(file, agent, agents.get(agent, {})) == "api"
+        ),
     )
+
+
+def _billing(file: Path, agent: str, settings: object) -> str:
+    billing = settings.get("billing", "subscription") if isinstance(settings, dict) else None
+    if billing in ("subscription", "api"):
+        return billing
+    raise ConfigError(f'{file}: agents.{agent}.billing debe ser "subscription" o "api"')
+
+
+def _subscriptions(file: Path, items: object) -> tuple[Subscription, ...]:
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise ConfigError(f"{file}: subscriptions debe ser una lista de tablas")
+    return tuple(
+        _subscription(f"{file}: subscriptions[{number}]", item) for number, item in enumerate(items)
+    )
+
+
+def _subscription(key: str, item: dict[str, Any]) -> Subscription:
+    name, agents, currency = item.get("name"), item.get("agents"), item.get("currency")
+    if not isinstance(name, str) or not name:
+        raise ConfigError(f"{key}.name debe ser un texto")
+    if not isinstance(agents, list) or not agents or not all(agent in AGENTS for agent in agents):
+        raise ConfigError(f"{key}.agents debe tener uno o más de: {', '.join(AGENTS)}")
+    if not isinstance(currency, str) or not CURRENCY.fullmatch(currency):
+        raise ConfigError(f"{key}.currency debe ser un código de tres letras, como EUR")
+    since = _date(f"{key}.since", item.get("since"))
+    until = _date(f"{key}.until", item["until"]) if "until" in item else None
+    if until is not None and until < since:
+        raise ConfigError(f"{key}.until no puede ser anterior a since")
+    amount = _money(f"{key}.amount", item.get("amount"))
+    return Subscription(name, tuple(agents), amount, currency, since, until)
+
+
+def _money(key: str, value: object) -> Decimal:
+    try:
+        amount = Decimal(value) if type(value) in (str, int, Decimal) else None
+    except InvalidOperation:
+        amount = None
+    if amount is None or not amount.is_finite() or amount < 0:
+        raise ConfigError(f'{key} debe ser un importe, como "100.00"')
+    return amount
+
+
+def _date(key: str, value: object) -> date:
+    if type(value) is date:
+        return value
+    try:
+        return date.fromisoformat(value if isinstance(value, str) else "")
+    except ValueError:
+        raise ConfigError(f"{key} debe ser una fecha, como 2026-01-31") from None
 
 
 def _upstream(file: Path, agent: str, settings: object, default: str) -> str:

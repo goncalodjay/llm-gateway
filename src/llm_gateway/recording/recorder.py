@@ -5,6 +5,8 @@ import threading
 from pathlib import Path
 
 from llm_gateway.formats.breakdown import Breakdown
+from llm_gateway.pricing.cost import Cost, cost_of
+from llm_gateway.pricing.rates_file import RatesFile
 from llm_gateway.recording.call import Call, UnredactedExchange, Gap
 from llm_gateway.recording.interpret import break_down_saved, complete_call, outcome_of
 from llm_gateway.recording.secrets import redact_headers
@@ -18,8 +20,11 @@ log = logging.getLogger(__name__)
 
 
 class Recorder:
-    def __init__(self, database_file: Path, queue_limit: int = QUEUE_LIMIT_BYTES) -> None:
+    def __init__(
+        self, database_file: Path, rates: RatesFile, queue_limit: int = QUEUE_LIMIT_BYTES
+    ) -> None:
         self._file = database_file
+        self._rates = rates
         self._queue_limit = queue_limit
         self._queue: queue.SimpleQueue[Call | UnredactedExchange | Gap | None] = queue.SimpleQueue()
         self._queued_bytes = 0
@@ -51,11 +56,13 @@ class Recorder:
             return
         call = exchange.call
         call.outcome = outcome_of(exchange)
-        call.interpreted = False
+        _leave_without_breakdown(call)
         self._queue.put(call)
         self._queue.put(Gap(call.agent, "queue_full", call.id))
 
     def _run(self) -> None:
+        self._rates.create_if_missing()
+        self._rates.current()
         self._attempt(self._open_database)
         while True:
             try:
@@ -87,19 +94,21 @@ class Recorder:
     def _break_down_previous_calls(self) -> None:
         database = self._open_database()
         pending = database.calls_without_breakdown(PREVIOUS_CALLS_BATCH)
-        for call_id, was_interpreted in pending:
+        for call_id, was_interpreted, output_known in pending:
             try:
                 breakdown = break_down_saved(
                     database.read_body(call_id, "request"),
                     database.read_body(call_id, "response"),
                     was_interpreted=was_interpreted,
+                    output_known=output_known,
                 )
             except sqlite3.Error:
                 raise
             except Exception as error:
                 log.error("No se pudo desglosar la llamada %s: %s", call_id, type(error).__name__)
-                breakdown = Breakdown(recognized=False)
-            database.save_breakdown(call_id, breakdown)
+                database.give_up_breakdown(call_id)
+                continue
+            database.save_breakdown(call_id, breakdown, cost_of(breakdown, self._rates.current()))
         self._previous_calls_pending = bool(pending)
 
     def _process(self, item: Call | UnredactedExchange | Gap) -> None:
@@ -124,8 +133,10 @@ class Recorder:
             log.error("No se pudo interpretar la llamada %s: %s", call.id, type(error).__name__)
             call.response_headers = redact_headers(exchange.response_headers)
             call.outcome = outcome_of(exchange)
-            call.interpreted = False
+            _leave_without_breakdown(call)
             self._gaps.append(Gap(call.agent, "interpretation_error", call.id))
+        if call.breakdown is not None:
+            call.cost = cost_of(call.breakdown, self._rates.current())
         if not self._attempt(lambda: self._open_database().save_finished(call, bodies)):
             self._gaps.append(Gap(call.agent, "storage_error", call.id))
         with self._size_lock:
@@ -161,3 +172,10 @@ class Recorder:
             log.warning("El gateway vuelve a registrar")
         self._failing = False
         return True
+
+
+def _leave_without_breakdown(call: Call) -> None:
+    call.interpreted = False
+    if call.kind == "inference":
+        call.breakdown = Breakdown(recognized=False)
+        call.cost = Cost(missing="unknown_tokens")

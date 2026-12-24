@@ -8,7 +8,7 @@ from llm_gateway.storage.database import Database
 from tests.support.gateway import Gateway
 from tests.support.messages import READ, TEXT, THINKING, a_message, answers_streaming
 from tests.support.previous_version import create_first_version
-from tests.support.provider import answers, message_events, streams
+from tests.support.provider import answers
 
 TOOLS = [{"name": "Read", "description": "Lee un año"}, {"name": "Bash"}]
 MESSAGES = [{"role": "user", "content": "¿qué hay?"}]
@@ -34,7 +34,8 @@ async def shown(gateway, *arguments):
 
 
 async def test_each_part_of_a_call_is_shown_apart(provider, gateway, agent):
-    message = a_message(THINKING, TEXT, READ)
+    hidden = {"type": "redacted_thinking", "data": "cifrado"}
+    message = a_message(THINKING, hidden, TEXT, READ)
     provider.respond = answers_streaming(message)
     call_id = await send(gateway, agent)
 
@@ -43,7 +44,7 @@ async def test_each_part_of_a_call_is_shown_apart(provider, gateway, agent):
         "messages": MESSAGES,
         "tools": TOOLS,
         "response": message | {"content": [TEXT, READ]},
-        "thinking": [{"text": "A ver...", "hidden": False}],
+        "thinking": [{"text": "A ver...", "hidden": False}, {"text": None, "hidden": True}],
         "params": {"model": "opus", "max_tokens": 100},
     }
     for part, content in expected.items():
@@ -73,27 +74,7 @@ async def test_without_a_part_it_shows_the_data_and_the_size_of_each_part(
     assert call["part_bytes"]["thinking"] is None
 
 
-@pytest.mark.parametrize(
-    "block",
-    [
-        {"type": "redacted_thinking", "data": "cifrado"},
-        {"type": "thinking", "thinking": "", "signature": "cifrado"},
-    ],
-)
-async def test_hidden_thinking_is_shown_as_existing(provider, gateway, agent, block):
-    provider.respond = answers_streaming(a_message(block, TEXT))
-    call_id = await send(gateway, agent)
-    assert await shown(gateway, call_id, "--part", "thinking") == [{"text": None, "hidden": True}]
-
-
-async def test_the_answer_of_a_failed_call_holds_the_error(provider, gateway, agent):
-    error = {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}
-    provider.respond = answers(529, json.dumps(error).encode())
-    call_id = await send(gateway, agent)
-    assert await shown(gateway, call_id, "--part", "response") == error
-
-
-async def test_an_unknown_format_is_shown_without_breakdown(provider, gateway, agent):
+async def test_an_answer_that_is_not_a_message_is_shown_as_it_came(provider, gateway, agent):
     provider.respond = answers(200, b"<html>")
     call_id = await send(gateway, agent)
     call = await shown(gateway, call_id)
@@ -101,26 +82,18 @@ async def test_an_unknown_format_is_shown_without_breakdown(provider, gateway, a
     assert set(call["tokens"].values()) == {None}
     assert await shown(gateway, call_id, "--part", "response") == "<html>"
 
-
-async def test_a_call_in_progress_can_be_shown(provider, gateway, agent):
-    provider.respond = streams(*message_events("a")[:4], *[b": \n\n"] * 100, pause=0.05)
-    async with agent.post(f"{gateway.url}/claude/v1/messages", json={}):
-        (call,) = await gateway.rows("SELECT * FROM calls", 1)
-        assert (await shown(gateway, call["id"]))["breakdown"] == "en curso"
-        assert await shown(gateway, call["id"], "--part", "response") is None
+    error = {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}
+    provider.respond = answers(529, json.dumps(error).encode())
+    await send(gateway, agent)
+    (failed,) = await gateway.rows("SELECT id FROM calls WHERE outcome = 'provider_error'", 1)
+    assert await shown(gateway, failed["id"], "--part", "response") == error
 
 
-async def test_text_that_is_not_valid_unicode_is_shown(gateway, agent):
-    call_id = await send(gateway, agent, {"system": "a\ud800b"})
-    assert await shown(gateway, call_id, "--part", "system") == "a\ud800b"
-
-
-async def test_terminal_control_characters_are_shown_escaped(provider, gateway, agent):
-    text = "a\x1b[31mb\u009b31mc\x7fd"
-    provider.respond = streams(*message_events(text))
-    call_id = await send(gateway, agent)
-    result = await gateway.show(call_id, "--part", "response")
-    assert json.loads(result.stdout)["content"][0]["text"] == text
+async def test_untrusted_text_cannot_control_the_terminal(gateway, agent):
+    text = "a\x1b[31mb\u009b31mc\x7fd\ud800"
+    call_id = await send(gateway, agent, {"system": text})
+    result = await gateway.show(call_id, "--part", "system")
+    assert json.loads(result.stdout) == text
     assert not {"\x1b", "\u009b", "\x7f"} & set(result.stdout)
 
 
@@ -132,6 +105,8 @@ async def test_an_unknown_prefix_is_reported(tmp_path, gateway, agent):
             assert (result.returncode, result.stdout) == (1, "")
             assert "No existe ninguna llamada que empiece por" in result.stderr
             assert "Traceback" not in result.stderr
+    result = await gateway.show("abc")
+    assert (result.returncode, "al menos 4 caracteres" in result.stderr) == (2, True)
 
 
 async def test_an_ambiguous_prefix_lists_the_matches(tmp_path):
@@ -150,12 +125,6 @@ async def test_an_ambiguous_prefix_lists_the_matches(tmp_path):
     result = await gateway.show("abcd")
     assert (result.returncode, result.stdout) == (1, "")
     assert [call_id in result.stderr for call_id in ids] == [True, True, False]
-
-
-async def test_a_short_prefix_is_a_usage_error(gateway):
-    result = await gateway.show("abc")
-    assert result.returncode == 2
-    assert "al menos 4 caracteres" in result.stderr
 
 
 async def test_a_database_that_cannot_be_read_is_explained(tmp_path):

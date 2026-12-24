@@ -20,7 +20,7 @@ uv run llm-gateway show 3fa9c1d2
 uv run llm-gateway show 3fa9c1d2 --part tools
 ```
 
-Basta con los primeros 4 caracteres del hash. Sin `--part` muestra modelo, tokens, tiempos, herramientas pedidas y el tamaño de cada parte. Las partes son `system`, `messages`, `tools`, `response`, `thinking` y `params`. Un dato que el proveedor no informó aparece como `null`.
+Basta con los primeros 4 caracteres del hash. Sin `--part` muestra modelo, tokens, coste, tiempos, herramientas pedidas y el tamaño de cada parte. Las partes son `system`, `messages`, `tools`, `response`, `thinking` y `params`. Un dato que el proveedor no informó aparece como `null`.
 
 ## Configuración
 
@@ -32,6 +32,32 @@ port = 8377
 [agents.claude]
 upstream = "https://api.anthropic.com"
 ```
+
+### Tarifas
+
+El primer arranque crea `~/.config/llm-gateway/rates.toml` con los precios públicos en USD por millón de tokens. Puedes editarlo: se relee al cambiar y solo afecta a las llamadas nuevas. Si un modelo no tenía tarifa, añádela y ejecuta:
+
+```sh
+uv run llm-gateway reprice
+```
+
+### Gasto real
+
+Las suscripciones y los agentes que pagas por uso se indican en `config.toml`:
+
+```toml
+[[subscriptions]]
+name = "Claude Max"
+agents = ["claude"]
+amount = "100.00"
+currency = "EUR"
+since = "2026-01-01"
+
+[agents.codex]
+billing = "api"
+```
+
+`until` es opcional. `billing` vale `subscription` si no se indica. Por ahora estos datos solo se comprueban al arrancar; todavía no hay una vista que muestre el gasto del mes.
 
 ## Datos
 
