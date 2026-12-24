@@ -2,15 +2,19 @@ import logging
 import queue
 import sqlite3
 import threading
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
+from llm_gateway.formats.anthropic import read_conversation
 from llm_gateway.formats.breakdown import Breakdown
 from llm_gateway.pricing.cost import Cost, cost_of
 from llm_gateway.pricing.rates_file import RatesFile
-from llm_gateway.recording.call import Call, UnredactedExchange, Gap
+from llm_gateway.recording.call import Call, Gap, Headers, UnredactedExchange
 from llm_gateway.recording.content import StoredBody
 from llm_gateway.recording.interpret import break_down_saved, complete_call, outcome_of
 from llm_gateway.recording.secrets import redact_headers
+from llm_gateway.sessions.context import context_of
 from llm_gateway.storage.database import Database
 
 QUEUE_LIMIT_BYTES = 256 * 1024 * 1024
@@ -113,14 +117,45 @@ class Recorder:
                 database.give_up_breakdown(call_id)
                 continue
             database.save_breakdown(call_id, breakdown, cost_of(breakdown, self._rates.current()))
-        self._previous_calls_pending = bool(pending)
+        self._previous_calls_pending = bool(pending) or self._group_previous_calls(database)
+
+    def _group_previous_calls(self, database: Database) -> bool:
+        pending = database.calls_without_group(PREVIOUS_CALLS_BATCH)
+        for call_id, agent, headers in pending:
+            self._group(
+                database, call_id, agent, headers, lambda: database.read_body(call_id, "request")
+            )
+        return bool(pending)
+
+    def _group(
+        self,
+        database: Database,
+        call_id: str,
+        agent: str,
+        headers: Headers,
+        read_request: Callable[[], Any],
+    ) -> None:
+        try:
+            names = {name.lower(): value for name, value in headers}
+            context = context_of(agent, names, read_conversation(read_request()))
+            database.save_group(call_id, context)
+        except sqlite3.OperationalError:
+            raise
+        except Exception as error:
+            log.error("No se pudo agrupar la llamada %s: %s", call_id, type(error).__name__)
+            database.give_up_group(call_id)
+            self._gaps.append(Gap(agent, "grouping_error", call_id))
 
     def _process(self, item: Call | UnredactedExchange | Gap) -> None:
         if isinstance(item, Gap):
             self._gaps.append(item)
         elif isinstance(item, Call):
             saved = self._attempt(lambda: self._open_database().save_started(item))
-            if not saved and item.outcome != "in_progress":
+            if item.outcome == "in_progress":
+                return
+            if saved:
+                self._group_ended(item, None)
+            else:
                 self._gaps.append(Gap(item.agent, "storage_error", item.id))
         else:
             self._process_exchange(item)
@@ -128,9 +163,11 @@ class Recorder:
     def _process_exchange(self, exchange: UnredactedExchange) -> None:
         call = exchange.call
         bodies = {}
+        request = None
         try:
             interpretation = complete_call(exchange)
             bodies = interpretation.bodies
+            request = interpretation.request
             if interpretation.content_lost:
                 self._gaps.append(Gap(call.agent, "interpretation_error", call.id))
         except Exception as error:
@@ -139,10 +176,23 @@ class Recorder:
             call.outcome = outcome_of(exchange)
             _leave_without_breakdown(call)
             self._gaps.append(Gap(call.agent, "interpretation_error", call.id))
-        if not self._attempt(lambda: self._save_with_cost(call, bodies)):
+        if self._attempt(lambda: self._save_with_cost(call, bodies)):
+            self._group_ended(call, request)
+        else:
             self._gaps.append(Gap(call.agent, "storage_error", call.id))
         with self._size_lock:
             self._queued_bytes -= exchange.size
+
+    def _group_ended(self, call: Call, request: Any) -> None:
+        if self._previous_calls_pending:
+            return
+
+        def group() -> None:
+            database = self._open_database()
+            self._group(database, call.id, call.agent, call.request_headers, lambda: request)
+
+        if not self._attempt(group):
+            self._previous_calls_pending = True
 
     def _save_with_cost(self, call: Call, bodies: dict[str, StoredBody]) -> None:
         if call.breakdown is not None:
@@ -152,6 +202,7 @@ class Recorder:
     def _save_gaps(self) -> None:
         self._open_database().save_gaps(self._gaps)
         self._gaps.clear()
+        self._previous_calls_pending = True
 
     def _open_database(self) -> Database:
         if self._database is None:

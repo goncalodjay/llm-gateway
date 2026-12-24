@@ -1,8 +1,10 @@
+import hashlib
 import json
 from dataclasses import dataclass
 from typing import Any
 
 from llm_gateway.formats.breakdown import Breakdown, Parts, Tokens, ToolUse
+from llm_gateway.formats.conversation import Conversation, Message
 from llm_gateway.formats.sse import complete_event_data
 
 LARGEST_STORABLE_COUNT = 2**63 - 1
@@ -99,6 +101,57 @@ def content_parts(request: Any, response: Any) -> Parts:
         if thinking:
             parts["thinking"] = [_readable_thinking(block) for block in thinking]
     return parts
+
+
+def read_conversation(request: Any) -> Conversation | None:
+    if not isinstance(request, dict) or not isinstance(request.get("messages"), list):
+        return None
+    messages = request["messages"]
+    history = hashlib.sha256()
+    prefix_hashes = []
+    for message in messages:
+        history.update(_canonical(message))
+        prefix_hashes.append(history.hexdigest())
+    return Conversation(
+        system_texts=_texts(request.get("system")),
+        messages=tuple(_message(message) for message in messages),
+        prefix_hashes=tuple(prefix_hashes),
+        has_tools=bool(request.get("tools")),
+    )
+
+
+def _message(message: Any) -> Message:
+    fields = _object(message)
+    content = fields.get("content")
+    blocks = content if isinstance(content, list) else []
+    return Message(
+        role=_text(fields.get("role")) or "",
+        texts=_texts(content),
+        has_tool_result=any(_block_type(block) == "tool_result" for block in blocks),
+    )
+
+
+def _texts(content: Any) -> tuple[str, ...]:
+    if isinstance(content, str):
+        return (_text(content),)
+    blocks = content if isinstance(content, list) else []
+    texts = (_text(block.get("text")) for block in blocks if _block_type(block) == "text")
+    return tuple(text for text in texts if text is not None)
+
+
+def _canonical(message: Any) -> bytes:
+    fields = dict(_object(message))
+    content = fields.get("content")
+    if isinstance(content, str):
+        content = [{"type": "text", "text": content}]
+    if isinstance(content, list):
+        fields["content"] = [
+            {name: value for name, value in block.items() if name != "cache_control"}
+            if isinstance(block, dict)
+            else block
+            for block in content
+        ]
+    return json.dumps(fields, sort_keys=True).encode() + b"\n"
 
 
 def _tokens(usage: dict[str, Any], output_confirmed: bool) -> Tokens:

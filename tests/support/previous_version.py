@@ -24,11 +24,13 @@ def add_call(
     *,
     outcome: str = "ok",
     interpreted: int | None = 1,
+    started_at: int = 1790000000000,
+    request_headers: tuple[tuple[str, str], ...] = (),
 ) -> None:
     connection.execute(
         "INSERT INTO calls VALUES (?, 'claude', 'inference', 'POST', '/v1/messages',"
-        " 1790000000000, 5, 9, 200, ?, ?, '[]', '[]')",
-        (call_id, outcome, interpreted),
+        " ?, 5, 9, 200, ?, ?, ?, '[]')",
+        (call_id, started_at, outcome, interpreted, json.dumps(request_headers)),
     )
     for side, content in (("request", request), ("response", response)):
         if content is not None:

@@ -13,7 +13,7 @@ from llm_gateway.config import ConfigError, Paths, load_config
 from llm_gateway.formats.breakdown import PART_NAMES
 from llm_gateway.reprice import CannotReprice, reprice
 from llm_gateway.server import serve
-from llm_gateway.show import SHORTEST_PREFIX, CannotShow, show_call
+from llm_gateway.show import SHORTEST_PREFIX, CannotShow, show
 
 CONTROLS_JSON_LEAVES_RAW = re.compile("[\x7f-\x9f]")
 
@@ -25,9 +25,11 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     serve_command = commands.add_parser("serve", help="arranca el gateway")
     serve_command.add_argument("--port", type=_port, help="puerto local (por defecto 8377)")
-    show_command = commands.add_parser("show", help="muestra una llamada registrada")
-    show_command.add_argument("hash", type=_call_prefix, help="hash de la llamada o su comienzo")
-    show_command.add_argument("--part", choices=PART_NAMES, help="contenido que se muestra")
+    show_command = commands.add_parser(
+        "show", help="muestra una sesión, una consulta o una llamada"
+    )
+    show_command.add_argument("hash", type=_hash_prefix, help="hash o su comienzo")
+    show_command.add_argument("--part", choices=PART_NAMES, help="parte de la llamada")
     commands.add_parser("reprice", help="pone precio a las llamadas que no tenían tarifa")
     arguments = parser.parse_args()
     if arguments.command == "show":
@@ -44,7 +46,7 @@ def _port(text: str) -> int:
     return port
 
 
-def _call_prefix(text: str) -> str:
+def _hash_prefix(text: str) -> str:
     if len(text) < SHORTEST_PREFIX:
         raise argparse.ArgumentTypeError(f"escribe al menos {SHORTEST_PREFIX} caracteres")
     return text.lower()
@@ -53,7 +55,7 @@ def _call_prefix(text: str) -> str:
 def _show(id_prefix: str, part: str | None) -> int:
     os.umask(0o077)
     try:
-        shown = show_call(Paths.from_environment().database, id_prefix, part)
+        shown = show(Paths.from_environment().database, id_prefix, part)
     except CannotShow as error:
         return _fail(str(error))
     text = _safe_for_a_terminal(json.dumps(shown, ensure_ascii=False, indent=2)) + "\n"

@@ -20,6 +20,7 @@ from llm_gateway.recording.secrets import redact_headers, redact_json, redact_te
 class Interpretation:
     bodies: dict[str, StoredBody]
     content_lost: bool
+    request: Any
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,7 @@ def complete_call(exchange: UnredactedExchange) -> Interpretation:
     return Interpretation(
         bodies={side: body for side, body in bodies.items() if body is not None},
         content_lost=request_text is None or response_text is None,
+        request=request.value,
     )
 
 
