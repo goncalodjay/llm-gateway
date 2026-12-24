@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import json
+import socket
 from collections.abc import Callable, Iterator
 
 from aiohttp import web
@@ -10,6 +11,7 @@ from llm_gateway.recording.recorder import Notice
 HEARTBEAT_SECONDS = 15
 HEARTBEAT = b": heartbeat\n\n"
 MOST_WAITING_EVENTS = 1000
+SEND_BUFFER_BYTES = 16 * 1024
 
 type _Queue = asyncio.Queue[bytes | None]
 
@@ -55,10 +57,17 @@ async def stream_events(request: web.Request, hub: EventHub) -> web.StreamRespon
         headers={"Content-Type": "text/event-stream", "Cache-Control": "no-store"}
     )
     with hub.client(disconnect) as waiting:
+        _keep_little_outside_the_queue(request)
         await response.prepare(request)
         while (message := await _next_message(waiting)) is not None:
             await response.write(message)
     return response
+
+
+def _keep_little_outside_the_queue(request: web.Request) -> None:
+    connection = request.get_extra_info("socket")
+    if connection is not None:
+        connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, SEND_BUFFER_BYTES)
 
 
 async def _next_message(waiting: _Queue) -> bytes | None:

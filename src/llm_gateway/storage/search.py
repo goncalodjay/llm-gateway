@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 from collections.abc import Callable
@@ -123,39 +124,47 @@ def _searchable(side: str, shape: Shape, layout: Any) -> tuple[list[str], list[A
 
 def _document_of_blob(connection: sqlite3.Connection, digest: str, read_blob: ReadBlob) -> int:
     known = connection.execute(
-        "SELECT id FROM search_documents WHERE blob_hash = ?", (digest,)
+        "SELECT document_id FROM search_sources WHERE blob_hash = ?", (digest,)
     ).fetchone()
     if known is not None:
         return known[0]
-    text = readable_text(decode_blob(read_blob(digest)))
-    document = connection.execute(
-        "INSERT INTO search_documents (blob_hash) VALUES (?)", (digest,)
-    ).lastrowid
-    return _add_text(connection, document, text)
+    document = _document_with(connection, readable_text(decode_blob(read_blob(digest))))
+    connection.execute(
+        "INSERT INTO search_sources (document_id, blob_hash) VALUES (?, ?)", (document, digest)
+    )
+    return document
 
 
 def _document_of_call(
     connection: sqlite3.Connection, call_id: str, side: str, inline: list[Any]
 ) -> int:
+    document = _document_with(connection, readable_text(inline))
+    connection.execute(
+        "INSERT INTO search_sources (document_id, call_id, side) VALUES (?, ?, ?)"
+        " ON CONFLICT DO NOTHING",
+        (document, call_id, side),
+    )
+    return document
+
+
+def _document_with(connection: sqlite3.Connection, text: str) -> int:
+    digest = hashlib.sha256(text.encode()).hexdigest()
     known = connection.execute(
-        "SELECT id FROM search_documents WHERE call_id = ? AND side = ?", (call_id, side)
+        "SELECT id FROM search_documents WHERE text_hash = ?", (digest,)
     ).fetchone()
     if known is not None:
         return known[0]
     document = connection.execute(
-        "INSERT INTO search_documents (call_id, side) VALUES (?, ?)", (call_id, side)
+        "INSERT INTO search_documents (text_hash) VALUES (?)", (digest,)
     ).lastrowid
-    return _add_text(connection, document, readable_text(inline))
-
-
-def _add_text(connection: sqlite3.Connection, document: int, text: str) -> int:
     connection.execute("INSERT INTO search_index (rowid, text) VALUES (?, ?)", (document, text))
     return document
 
 
 def _read_document(connection: sqlite3.Connection, read_blob: ReadBlob, document: int) -> str:
     digest, call_id, side = connection.execute(
-        "SELECT blob_hash, call_id, side FROM search_documents WHERE id = ?", (document,)
+        "SELECT blob_hash, call_id, side FROM search_sources WHERE document_id = ? LIMIT 1",
+        (document,),
     ).fetchone()
     if digest is not None:
         return readable_text(decode_blob(read_blob(digest)))

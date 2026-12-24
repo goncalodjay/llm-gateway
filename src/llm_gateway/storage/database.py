@@ -158,12 +158,17 @@ MIGRATIONS = (
     );
     CREATE TABLE search_documents (
         id INTEGER PRIMARY KEY,
+        text_hash TEXT NOT NULL UNIQUE
+    ) STRICT;
+    CREATE TABLE search_sources (
+        document_id INTEGER NOT NULL REFERENCES search_documents (id) ON DELETE CASCADE,
         blob_hash TEXT UNIQUE REFERENCES blobs (hash) ON DELETE CASCADE,
         call_id TEXT REFERENCES calls (id) ON DELETE CASCADE,
         side TEXT,
         UNIQUE (call_id, side),
         CHECK ((blob_hash IS NULL) = (call_id IS NOT NULL AND side IS NOT NULL))
     ) STRICT;
+    CREATE INDEX search_sources_by_document ON search_sources (document_id);
     CREATE TABLE search_places (
         document_id INTEGER NOT NULL REFERENCES search_documents (id) ON DELETE CASCADE,
         conversation TEXT NOT NULL,

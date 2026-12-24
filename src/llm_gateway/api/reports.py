@@ -20,7 +20,7 @@ from llm_gateway.pricing.spend import Month, Subscription, real_spend
 from llm_gateway.sessions.totals import added
 from llm_gateway.storage.database import HASH_DIGITS, DamagedContent, Table
 from llm_gateway.storage.reading import Interval, ReadingDatabase, Usage
-from llm_gateway.storage.search import BEFORE_ANY_MATCH, Position
+from llm_gateway.storage.search import BEFORE_ANY_MATCH, EXCERPT_CHARACTERS, Position
 from llm_gateway.views import (
     call_view,
     cost_view,
@@ -36,7 +36,6 @@ SHORTEST_HASH = 4
 LONGEST_HASH = 40
 SESSIONS_OF_AN_AGENT = 20
 MOST_CANDIDATES = 20
-EXCERPT_CHARACTERS = 300
 NAMES: dict[Table, str] = {"calls": "call", "turns": "turn", "sessions": "session"}
 
 type Path = Mapping[str, str]
@@ -127,7 +126,10 @@ def search(database: ReadingDatabase, query: Query) -> Any:
     text, agent = read_search(query), read_agent(query)
     after, limit = read_cursor(query), read_limit(query)
     by_hash = _matches_by_hash(database, text.strip().lower(), agent)
-    results = by_hash[:limit] if "cursor" not in query else []
+    waiting = _after_hash(by_hash, after)
+    results = waiting[:limit]
+    if results:
+        after = (BEFORE_ANY_MATCH[0], results[-1]["id"])
     found = database.find_text(
         text,
         agent=agent,
@@ -148,10 +150,18 @@ def search(database: ReadingDatabase, query: Query) -> Any:
         for match in page
     ]
     last = page[-1].position if page else after
-    return {
-        "results": results,
-        "next_cursor": write_cursor(last) if len(found) > len(page) else None,
-    }
+    more = len(waiting) > limit or len(found) > len(page)
+    return {"results": results, "next_cursor": write_cursor(last) if more else None}
+
+
+def _after_hash(by_hash: list[dict[str, Any]], after: Position) -> list[dict[str, Any]]:
+    moment, last_id = after
+    if after == BEFORE_ANY_MATCH:
+        return by_hash
+    ids = [result["id"] for result in by_hash]
+    if moment != BEFORE_ANY_MATCH[0] or last_id not in ids:
+        return []
+    return by_hash[ids.index(last_id) + 1 :]
 
 
 def _matches_by_hash(
