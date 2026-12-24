@@ -8,9 +8,10 @@ from typing import Any
 
 from llm_gateway.formats.anthropic import content_parts
 from llm_gateway.formats.breakdown import PART_NAMES, Tokens
-from llm_gateway.storage.database import Database, NewerDatabase, OutdatedDatabase
+from llm_gateway.storage.database import DamagedContent, Database, NewerDatabase, OutdatedDatabase
 
 SHORTEST_PREFIX = 4
+HASH_DIGITS = frozenset("0123456789abcdef")
 TIMES = ("first_byte_ms", "first_token_ms", "duration_ms")
 
 
@@ -19,7 +20,7 @@ class CannotShow(Exception):
 
 
 def show_call(database_file: Path, id_prefix: str, part: str | None) -> Any:
-    if not database_file.exists():
+    if not database_file.exists() or not HASH_DIGITS.issuperset(id_prefix):
         raise _no_such_call(id_prefix)
     try:
         with closing(Database(database_file, read_only=True)) as database:
@@ -37,6 +38,8 @@ def show_call(database_file: Path, id_prefix: str, part: str | None) -> Any:
         ) from None
     except NewerDatabase:
         raise CannotShow("La base es de una versión más reciente de llm-gateway") from None
+    except DamagedContent:
+        raise CannotShow("El contenido guardado de la llamada está dañado") from None
     except sqlite3.Error as error:
         raise CannotShow(f"No se pudo leer {database_file}: {error}") from error
 

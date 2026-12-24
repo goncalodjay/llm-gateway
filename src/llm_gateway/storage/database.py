@@ -92,6 +92,10 @@ class OutdatedDatabase(Exception):
     pass
 
 
+class DamagedContent(Exception):
+    pass
+
+
 class Database:
     def __init__(self, file: Path, *, read_only: bool = False) -> None:
         mode = "ro" if read_only else "rwc"
@@ -186,10 +190,15 @@ class Database:
         return [dict(zip(names, row)) for row in cursor]
 
     def _read_blob(self, digest: str) -> bytes:
-        (data,) = self._connection.execute(
+        blob = self._connection.execute(
             "SELECT data FROM blobs WHERE hash = ?", (digest,)
         ).fetchone()
-        return zstd.decompress(data)
+        if blob is None:
+            raise DamagedContent
+        try:
+            return zstd.decompress(blob[0])
+        except zstd.ZstdError as error:
+            raise DamagedContent from error
 
     def _save_call(self, call: Call) -> None:
         self._connection.execute(

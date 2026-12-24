@@ -8,6 +8,8 @@ from llm_gateway.formats.sse import complete_event_data
 LARGEST_STORABLE_COUNT = 2**63 - 1
 REQUEST_PARTS = ("system", "messages", "tools")
 THINKING_BLOCKS = ("thinking", "redacted_thinking")
+OUTPUT_COUNTS = ("output_tokens", "output_tokens_details")
+MALFORMED_EVENT_ERRORS = (ValueError, KeyError, TypeError, AttributeError)
 CONTENT_DELTAS = {
     "text_delta": "text",
     "thinking_delta": "thinking",
@@ -33,12 +35,15 @@ def assemble_stream(stream: str) -> AssembledMessage:
         for data in complete_event_data(stream):
             assembler.receive(json.loads(data))
         return assembler.result()
-    except (ValueError, KeyError, TypeError, AttributeError) as error:
+    except MALFORMED_EVENT_ERRORS as error:
         raise UnknownFormat from error
 
 
 def has_content(stream: str) -> bool:
-    return any(_carries_content(json.loads(data)) for data in complete_event_data(stream))
+    try:
+        return any(_carries_content(json.loads(data)) for data in complete_event_data(stream))
+    except MALFORMED_EVENT_ERRORS as error:
+        raise UnknownFormat from error
 
 
 def _carries_content(event: dict[str, Any]) -> bool:
@@ -192,12 +197,20 @@ class _Assembler:
         if self._message is None:
             raise UnknownFormat
         self._message.update(event["delta"])
-        usage = {key: value for key, value in event.get("usage", {}).items() if value is not None}
-        self._output_confirmed |= "output_tokens" in usage
-        self._message["usage"] = {**self._message.get("usage", {}), **usage}
+        self._update_usage(event.get("usage") or {})
         for key, value in event.items():
             if key not in ("type", "delta", "usage"):
                 self._message[key] = value
+
+    def _update_usage(self, reported: dict[str, Any]) -> None:
+        known = {name: value for name, value in reported.items() if value is not None}
+        if not known:
+            return
+        previous = self._message.get("usage") or {}
+        if not self._output_confirmed:
+            previous = {k: v for k, v in previous.items() if k not in OUTPUT_COUNTS}
+        self._message["usage"] = previous | known
+        self._output_confirmed = True
 
 
 def _tool_input(partial: str) -> dict[str, Any]:

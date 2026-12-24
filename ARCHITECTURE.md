@@ -34,6 +34,7 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 - `interpreted = 0` significa que no se reconoció el formato de la petición o de la respuesta.
 - `UnredactedExchange` contiene los datos originales, con secretos, y solo vive en memoria. `Call` y `StoredBody` ya no los tienen y son lo único que recibe `storage`.
 - El log no incluye mensajes de excepciones no controladas, porque pueden citar cabeceras o contenido.
+- `show` escapa los caracteres de control: el contenido guardado no es de confianza y podría manipular la terminal.
 - Fechas en milisegundos UTC. Mensajes para el usuario en español; código en inglés.
 - Archivos con permisos 0600 y directorios 0700.
 - El esquema solo cambia añadiendo una migración al final de `MIGRATIONS`.
@@ -54,3 +55,4 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 - **A11. Las partes no se guardan, se derivan al leer.** Guardarlas duplicaría el contenido.
 - **A12. Las llamadas de versiones anteriores se desglosan en el hilo de registro cuando no hay nada nuevo que guardar.** `calls.breakdown_pending` marca las que faltan, de modo que una interrupción continúa donde quedó.
 - **A13. El primer token se busca después, con la hora de llegada de cada fragmento.** Interpretar los eventos mientras se reenvían retrasaría al agente.
+- **A14. Los recuentos de salida de un stream solo se toman de `message_delta`.** Los de `message_start` son provisionales y se descartan en cuanto llega el uso final, para que un 0 provisional no parezca un dato definitivo.

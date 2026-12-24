@@ -4,6 +4,7 @@ import errno
 import json
 import logging
 import os
+import re
 import sys
 import traceback
 from logging.handlers import RotatingFileHandler
@@ -12,6 +13,8 @@ from llm_gateway.config import ConfigError, Paths, load_config
 from llm_gateway.formats.breakdown import PART_NAMES
 from llm_gateway.server import serve
 from llm_gateway.show import SHORTEST_PREFIX, CannotShow, show_call
+
+CONTROLS_JSON_LEAVES_RAW = re.compile("[\x7f-\x9f]")
 
 
 def main() -> int:
@@ -49,13 +52,17 @@ def _show(id_prefix: str, part: str | None) -> int:
         shown = show_call(Paths.from_environment().database, id_prefix, part)
     except CannotShow as error:
         return _fail(str(error))
-    text = json.dumps(shown, ensure_ascii=False, indent=2) + "\n"
+    text = _safe_for_a_terminal(json.dumps(shown, ensure_ascii=False, indent=2)) + "\n"
     try:
         sys.stdout.buffer.write(text.encode("utf-8", "backslashreplace"))
         sys.stdout.buffer.flush()
     except BrokenPipeError:
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
     return 0
+
+
+def _safe_for_a_terminal(json_text: str) -> str:
+    return CONTROLS_JSON_LEAVES_RAW.sub(lambda match: f"\\u{ord(match[0]):04x}", json_text)
 
 
 def _serve(requested_port: int | None) -> int:

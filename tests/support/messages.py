@@ -18,7 +18,7 @@ READ = {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file": "a.py"
 BASH = {"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "ls"}}
 
 
-def a_message(*blocks: dict[str, Any], usage: dict[str, Any] = USAGE, **changes: Any):
+def a_message(*blocks: dict[str, Any], usage: dict[str, Any] | None = USAGE, **changes: Any):
     return {
         "id": "msg_1",
         "type": "message",
@@ -38,7 +38,7 @@ def answers_streaming(message: dict[str, Any]):
     start = message | {
         "content": [],
         "stop_reason": None,
-        "usage": message["usage"] | {"output_tokens": 1},
+        "usage": message["usage"] and message["usage"] | {"output_tokens": 1},
     }
     return streams(
         event("message_start", message=start),

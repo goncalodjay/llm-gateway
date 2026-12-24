@@ -68,6 +68,7 @@ async def test_the_last_output_count_wins(provider, gateway, agent):
     assert (await recorded(gateway, agent))["output_tokens"] == 40
 
 
+@pytest.mark.parametrize("answer", [answers_streaming, answers_whole])
 @pytest.mark.parametrize(
     ("usage", "expected"),
     [
@@ -79,8 +80,10 @@ async def test_the_last_output_count_wins(provider, gateway, agent):
         ({"input_tokens": 2**70, "output_tokens": 5}, (None, None, None, None, 5, None)),
     ],
 )
-async def test_a_count_that_was_not_reported_is_unknown(provider, gateway, agent, usage, expected):
-    provider.respond = answers_whole(a_message(TEXT, usage=usage))
+async def test_a_count_that_was_not_reported_is_unknown(
+    provider, gateway, agent, answer, usage, expected
+):
+    provider.respond = answer(a_message(TEXT, usage=usage))
     call = await recorded(gateway, agent)
     assert tokens(call) == expected
     assert call["interpreted"] == 1
@@ -181,3 +184,30 @@ async def test_a_text_delta_split_across_chunks_counts_when_it_is_whole(provider
     provider.respond = streams(start + block + text[:20], text[20:], *rest, pause=0.2)
     call = await recorded(gateway, agent)
     assert 190 <= call["first_token_ms"] < 390
+
+
+async def test_a_provisional_thinking_count_is_unknown(provider, gateway, agent):
+    provisional = {"output_tokens": 1, "output_tokens_details": {"thinking_tokens": 0}}
+    provider.respond = streams(
+        event("message_start", message=a_message(usage=provisional)),
+        event("message_delta", delta={"stop_reason": "end_turn"}, usage={"output_tokens": 40}),
+        event("message_stop"),
+    )
+    call = await recorded(gateway, agent)
+    assert (call["output_tokens"], call["thinking_tokens"]) == (40, None)
+
+
+@pytest.mark.parametrize(
+    "malformed",
+    [
+        event("content_block_start", index=0, content_block=[]),
+        event("content_block_delta", index=0, delta={"type": [], "text": "Hola"}),
+    ],
+)
+async def test_a_malformed_stream_is_saved_without_breakdown(provider, gateway, agent, malformed):
+    start, block, *_, stop = message_events()
+    provider.respond = streams(start, block, malformed, stop)
+    call = await recorded(gateway, agent)
+    assert (call["interpreted"], tokens(call)) == (0, UNKNOWN)
+    assert malformed.decode() in gateway.body(call["id"], "response")
+    assert gateway.query("SELECT * FROM recording_gaps") == []

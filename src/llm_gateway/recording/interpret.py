@@ -76,13 +76,14 @@ def _interpret_response(text: str | None, exchange: UnredactedExchange, call: Ca
         assembled = assemble_stream(text)
         value = redact_json(assembled.message)
         body = split_json(value)
+        first_token_ms = _first_token_ms(exchange)
     except (UnknownFormat, RecursionError):
         return _plain_text(text)
     if call.outcome == "ok" and assembled.failed:
         call.outcome = "provider_error"
     elif call.outcome == "ok" and not assembled.finished:
         call.outcome = "incomplete"
-    call.first_token_ms = _first_token_ms(exchange)
+    call.first_token_ms = first_token_ms
     return _Side(body, value, True, assembled.output_confirmed)
 
 

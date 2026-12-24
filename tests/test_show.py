@@ -115,13 +115,23 @@ async def test_text_that_is_not_valid_unicode_is_shown(gateway, agent):
     assert await shown(gateway, call_id, "--part", "system") == "a\ud800b"
 
 
+async def test_terminal_control_characters_are_shown_escaped(provider, gateway, agent):
+    text = "a\x1b[31mb\u009b31mc\x7fd"
+    provider.respond = streams(*message_events(text))
+    call_id = await send(gateway, agent)
+    result = await gateway.show(call_id, "--part", "response")
+    assert json.loads(result.stdout)["content"][0]["text"] == text
+    assert not {"\x1b", "\u009b", "\x7f"} & set(result.stdout)
+
+
 async def test_an_unknown_prefix_is_reported(tmp_path, gateway, agent):
     await send(gateway, agent)
     for home in (gateway, Gateway(tmp_path / "sin_datos", "http://127.0.0.1:1")):
-        result = await home.show("zzzz")
-        assert (result.returncode, result.stdout) == (1, "")
-        assert "No existe ninguna llamada que empiece por zzzz" in result.stderr
-        assert "Traceback" not in result.stderr
+        for prefix in ("0" * 40, "zzzz", "\udcff" * 4):
+            result = await home.show(prefix)
+            assert (result.returncode, result.stdout) == (1, "")
+            assert "No existe ninguna llamada que empiece por" in result.stderr
+            assert "Traceback" not in result.stderr
 
 
 async def test_an_ambiguous_prefix_lists_the_matches(tmp_path):
@@ -157,3 +167,15 @@ async def test_a_database_that_cannot_be_read_is_explained(tmp_path):
     gateway.database_file.write_bytes(b"esto no es una base de datos" * 100)
     result = await gateway.show("abcd")
     assert (result.returncode, "No se pudo leer" in result.stderr) == (1, True)
+
+
+@pytest.mark.parametrize("damage", ["UPDATE blobs SET data = x'00'", "DELETE FROM blobs"])
+async def test_damaged_content_is_explained(gateway, agent, damage):
+    call_id = await send(gateway, agent)
+    with closing(sqlite3.connect(gateway.database_file)) as connection:
+        connection.execute(damage)
+        connection.commit()
+    result = await gateway.show(call_id)
+    assert (result.returncode, result.stdout) == (1, "")
+    assert "El contenido guardado de la llamada está dañado" in result.stderr
+    assert "Traceback" not in result.stderr
