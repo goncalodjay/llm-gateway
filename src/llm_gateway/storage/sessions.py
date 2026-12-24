@@ -8,6 +8,7 @@ from llm_gateway.sessions.grouping import CurrentTurn, Thread, placement_of, thr
 
 INFERRED_SESSION_IDLE_MS = 24 * 60 * 60 * 1000
 STORED_TEXT_CHARACTERS = 10_000
+LATEST_TURN_FIRST = "started_at DESC, position DESC, text_hash DESC"
 
 
 @dataclass(frozen=True)
@@ -85,9 +86,9 @@ def _place(
         turn_id
         for (turn_id,) in connection.execute(
             "SELECT * FROM (SELECT id FROM turns WHERE session_id = :session AND started_at <= :at"
-            " ORDER BY started_at DESC LIMIT 1) UNION ALL"
+            f" ORDER BY {LATEST_TURN_FIRST} LIMIT 1) UNION ALL"
             " SELECT * FROM (SELECT id FROM turns WHERE session_id = :session AND started_at > :at"
-            " ORDER BY started_at LIMIT 1)",
+            " ORDER BY started_at, position, text_hash LIMIT 1)",
             {"session": session_id, "at": call.started_at},
         )
     ]
@@ -166,7 +167,7 @@ def _claim_calls_it_caused(
 ) -> None:
     earlier = connection.execute(
         "SELECT id FROM turns WHERE session_id = ? AND started_at < ?"
-        " ORDER BY started_at DESC LIMIT 1",
+        f" ORDER BY {LATEST_TURN_FIRST} LIMIT 1",
         (session_id, started_at),
     ).fetchone()
     if earlier is None:

@@ -7,17 +7,29 @@ Gateway HTTP local por el que pasan las llamadas a modelos de tus agentes de có
 Necesita [uv](https://docs.astral.sh/uv/) y Python 3.14.
 
 ```sh
-uv run llm-gateway serve
-ANTHROPIC_BASE_URL=http://127.0.0.1:8377/claude claude
+uv tool install --editable .
+llm-gateway service install
+llm-gateway connect claude
 ```
 
-Claude Code conserva su inicio de sesión habitual. Mientras use el gateway, desactiva Remote Control.
+`service install` deja el gateway funcionando como servicio de usuario de systemd: arranca solo y se recupera si falla. Tras actualizar el código, reinícialo con `systemctl --user restart llm-gateway`. Sin systemd, arráncalo a mano con `llm-gateway serve`.
+
+`connect claude` muestra el cambio, pide confirmación y dirige Claude Code al gateway. Conecta un solo perfil: el de `--config-dir`, el de `CLAUDE_CONFIG_DIR` o `~/.claude`. Claude Code conserva su inicio de sesión habitual, pero desactiva Remote Control mientras esté conectado. Reinicia las sesiones que ya estuvieran abiertas.
+
+```sh
+llm-gateway status              # servicio, perfiles conectados y última llamada
+llm-gateway disconnect claude   # vuelve a la conexión anterior
+llm-gateway disconnect --all
+llm-gateway service uninstall   # conserva los datos
+```
+
+`disconnect` solo revierte la dirección; el resto de tus cambios se conserva, y si la cambiaste a mano después de conectar no la toca. Si un perfil ya usaba otra dirección, el gateway le reenvía las llamadas a ella, con prioridad sobre `upstream` de `config.toml`, hasta que conectes un perfil sin dirección propia.
 
 ## Ver una sesión, una consulta o una llamada
 
 ```sh
-uv run llm-gateway show 3fa9c1d2
-uv run llm-gateway show 3fa9c1d2 --part tools
+llm-gateway show 3fa9c1d2
+llm-gateway show 3fa9c1d2 --part tools
 ```
 
 El hash puede ser de una sesión, de una consulta (un mensaje tuyo y todas las llamadas que causó, incluidas las de los subagentes) o de una llamada, y basta con sus 4 primeros caracteres. Una sesión muestra sus consultas y una consulta sus llamadas, con el coste y los tokens sumados; `partial` indica que a alguna llamada le falta ese dato.
@@ -40,7 +52,7 @@ upstream = "https://api.anthropic.com"
 El primer arranque crea `~/.config/llm-gateway/rates.toml` con los precios públicos en USD por millón de tokens. Puedes editarlo: se relee al cambiar y solo afecta a las llamadas nuevas. Si un modelo no tenía tarifa, añádela y ejecuta:
 
 ```sh
-uv run llm-gateway reprice
+llm-gateway reprice
 ```
 
 ### Gasto real

@@ -33,7 +33,12 @@ class Gateway:
         self.config_file = home / "config" / "llm-gateway" / "config.toml"
         self.rates_file = home / "config" / "llm-gateway" / "rates.toml"
         self.config_file.parent.mkdir(parents=True, exist_ok=True)
-        self.config_file.write_text(f'[agents.claude]\nupstream = "{upstream}"\n')
+        self.config_file.write_text(
+            f'port = {self.port}\n[agents.claude]\nupstream = "{upstream}"\n'
+        )
+        self.user_home = home / "user"
+        self.user_home.mkdir(exist_ok=True)
+        self.programs = os.environ["PATH"]
         self.process: subprocess.Popen[str] | None = None
 
     def launch(self) -> subprocess.Popen[str]:
@@ -52,6 +57,7 @@ class Gateway:
             subprocess.run,
             self._command(*arguments),
             env=self._environment(),
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=20,
@@ -61,7 +67,10 @@ class Gateway:
         return [sys.executable, "-m", "llm_gateway.cli", *arguments]
 
     def _environment(self) -> dict[str, str]:
-        return os.environ | {
+        inherited = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+        return inherited | {
+            "HOME": str(self.user_home),
+            "PATH": self.programs,
             "XDG_CONFIG_HOME": str(self.home / "config"),
             "XDG_DATA_HOME": str(self.home / "data"),
             "XDG_STATE_HOME": str(self.home / "state"),

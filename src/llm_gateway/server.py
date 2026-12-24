@@ -3,6 +3,7 @@ import signal
 
 from aiohttp import web
 
+from llm_gateway.agents.registry import Destinations
 from llm_gateway.config import Paths
 from llm_gateway.pricing.rates_file import RatesFile
 from llm_gateway.proxy.app import HEADER_LIMIT_BYTES, create_app
@@ -15,7 +16,7 @@ TIMES_AIOHTTP_WAITS_ITS_TIMEOUT = 2
 async def serve(port: int, upstreams: dict[str, str], paths: Paths) -> None:
     recorder = Recorder(paths.database, RatesFile(paths.rates_file))
     runner = web.AppRunner(
-        create_app(port, upstreams, recorder),
+        create_app(port, Destinations(upstreams, paths.connections), recorder),
         access_log=None,
         auto_decompress=False,
         handler_cancellation=True,

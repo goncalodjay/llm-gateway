@@ -13,6 +13,10 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 - `src/llm_gateway/cli.py`: comandos. Sin reglas propias.
 - `src/llm_gateway/server.py`: une proxy y registro, y gestiona arranque y parada.
 - `src/llm_gateway/show.py`: busca una sesión, consulta o llamada por su hash y compone sus datos.
+- `src/llm_gateway/commands.py`: comandos `connect`, `disconnect`, `status` y `service`: textos, confirmación y códigos de salida.
+- `src/llm_gateway/agents/`: conexión reversible de cada agente. `claude_code.py` sabe dónde está su configuración, `json_text.py` la edita, `connection.py` conecta y desconecta y `registry.py` guarda las conexiones y el destino de cada agente.
+- `src/llm_gateway/service/`: unidad de systemd y comprobación de que el gateway responde.
+- `src/llm_gateway/files.py`: sustitución atómica de archivos.
 - `src/llm_gateway/config.py`: rutas de archivos y `config.toml`.
 - `src/llm_gateway/proxy/`: servidor y cliente HTTP, y las cabeceras que se reenvían.
 - `src/llm_gateway/recording/`: cola y hilo escritor, interpretación de cada llamada, ocultación de secretos y división del contenido.
@@ -25,7 +29,8 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 
 ## Dependencias
 - `cli` -> `server` -> `proxy` y `recording`. `cli` -> `show` y `reprice` -> `storage`, `sessions`, `formats` y `pricing`.
-- `proxy` -> `recording` (le entrega las llamadas) y `formats` (qué compresiones se saben leer).
+- `cli` -> `commands` -> `agents`, `service` y `storage`. `agents` -> `config` y `files`; `service` -> `files`. Desconectar no usa la base: debe funcionar aunque esté dañada.
+- `proxy` -> `agents/registry.py` (a qué dirección reenvía), `recording` (le entrega las llamadas) y `formats` (qué compresiones se saben leer).
 - `recording` -> `formats`, `sessions` y `storage`. `storage` -> `sessions` -> `formats`. `storage` usa los tipos de `recording` (`call`, `content`) y de `formats` (`breakdown`).
 - `recording`, `storage` y `config` -> `pricing` -> `formats`.
 - `formats`, `sessions`, `pricing` (salvo `rates_file.py`, que lee el archivo), `recording/secrets.py` y `recording/content.py` son lógica pura: no importan aiohttp ni sqlite3.
@@ -73,3 +78,8 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 - **A22. Las sumas de sesiones y consultas se calculan al leer.** Guardarlas obligaría a corregirlas al agrupar o poner precio después.
 - **A23. Las llamadas que Claude Code hace por su cuenta son secundarias.** Las sugerencias, los resúmenes y las preguntas de `/btw` llevan las herramientas y el historial del hilo principal, así que se reconocen por su texto (`claude_code.py`). La búsqueda web solo lleva herramientas que ejecuta el proveedor, y esas no cuentan como herramientas del agente.
 - **A24. Tras interrumpir una herramienta, lo que escribe el usuario cuenta como mensaje suyo**, aunque Claude Code lo envíe en el mismo mensaje que el `tool_result`. Se toma solo el texto posterior a la marca de interrupción.
+- **A25. La configuración del agente se edita cambiando solo su fragmento del texto.** Volver a escribir el JSON alteraría números, escapes y formato; así, desconectar devuelve el archivo byte a byte.
+- **A26. Se anota la conexión antes de escribir la configuración.** Tras una interrupción, repetir `connect` o `disconnect` llega al estado correcto. Las conexiones se identifican por el archivo real, para que dos perfiles enlazados al mismo no se pisen.
+- **A27. El destino de un agente conectado se lee de `connections.json` en cuanto cambia, y se conserva al desconectar.** Las sesiones abiertas siguen usando el gateway hasta que se reinician; borrar el destino enviaría sus credenciales a otro proveedor. Por lo mismo, si al arrancar no se puede leer el archivo, responde 502 en lugar de usar el destino de `config.toml`; si se daña después, sigue con el último leído.
+- **A28. Un perfil que apunta al gateway cuenta como conectado aunque no esté anotado.** `status`, `disconnect --all` y `service uninstall` lo tratan igual; al desconectarlo solo se quita la dirección, porque no se conoce la anterior.
+- **A29. El servicio guarda las variables `XDG_*` con las que se instaló.** systemd no hereda las de la terminal, y sin ellas usaría otra base y otras conexiones que los comandos.

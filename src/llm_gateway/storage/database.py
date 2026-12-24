@@ -276,6 +276,17 @@ class Database:
         )
         return {agent: AgentCost(picousd, unpriced) for agent, picousd, unpriced in rows}
 
+    def last_call_by_agent(self) -> dict[str, int]:
+        return dict(
+            self._connection.execute("SELECT agent, max(started_at) FROM calls GROUP BY agent")
+        )
+
+    def count_gaps(self, since_ms: int) -> int:
+        (count,) = self._connection.execute(
+            "SELECT count(*) FROM recording_gaps WHERE happened_at >= ?", (since_ms,)
+        ).fetchone()
+        return count
+
     def save_gaps(self, gaps: Iterable[Gap]) -> None:
         with self._transaction():
             for gap in gaps:
@@ -309,7 +320,8 @@ class Database:
 
     def turns_of(self, session_id: str) -> list[dict[str, Any]]:
         return self._rows(
-            "SELECT * FROM turns WHERE session_id = ? ORDER BY started_at, id", (session_id,)
+            "SELECT * FROM turns WHERE session_id = ? ORDER BY started_at, position, text_hash",
+            (session_id,),
         )
 
     def read_tool_uses(self, call_id: str) -> list[dict[str, Any]]:
