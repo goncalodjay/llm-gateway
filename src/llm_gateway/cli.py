@@ -1,14 +1,20 @@
 import argparse
 import asyncio
 import errno
+import json
 import logging
 import os
+import re
 import sys
 import traceback
 from logging.handlers import RotatingFileHandler
 
 from llm_gateway.config import ConfigError, Paths, load_config
+from llm_gateway.formats.breakdown import PART_NAMES
 from llm_gateway.server import serve
+from llm_gateway.show import SHORTEST_PREFIX, CannotShow, show_call
+
+CONTROLS_JSON_LEAVES_RAW = re.compile("[\x7f-\x9f]")
 
 
 def main() -> int:
@@ -18,7 +24,12 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     serve_command = commands.add_parser("serve", help="arranca el gateway")
     serve_command.add_argument("--port", type=_port, help="puerto local (por defecto 8377)")
+    show_command = commands.add_parser("show", help="muestra una llamada registrada")
+    show_command.add_argument("hash", type=_call_prefix, help="hash de la llamada o su comienzo")
+    show_command.add_argument("--part", choices=PART_NAMES, help="contenido que se muestra")
     arguments = parser.parse_args()
+    if arguments.command == "show":
+        return _show(arguments.hash, arguments.part)
     return _serve(arguments.port)
 
 
@@ -27,6 +38,31 @@ def _port(text: str) -> int:
     if not 1 <= port <= 65535:
         raise argparse.ArgumentTypeError("debe ser un número entre 1 y 65535")
     return port
+
+
+def _call_prefix(text: str) -> str:
+    if len(text) < SHORTEST_PREFIX:
+        raise argparse.ArgumentTypeError(f"escribe al menos {SHORTEST_PREFIX} caracteres")
+    return text.lower()
+
+
+def _show(id_prefix: str, part: str | None) -> int:
+    os.umask(0o077)
+    try:
+        shown = show_call(Paths.from_environment().database, id_prefix, part)
+    except CannotShow as error:
+        return _fail(str(error))
+    text = _safe_for_a_terminal(json.dumps(shown, ensure_ascii=False, indent=2)) + "\n"
+    try:
+        sys.stdout.buffer.write(text.encode("utf-8", "backslashreplace"))
+        sys.stdout.buffer.flush()
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    return 0
+
+
+def _safe_for_a_terminal(json_text: str) -> str:
+    return CONTROLS_JSON_LEAVES_RAW.sub(lambda match: f"\\u{ord(match[0]):04x}", json_text)
 
 
 def _serve(requested_port: int | None) -> int:

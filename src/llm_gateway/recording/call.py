@@ -1,7 +1,10 @@
 import secrets
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal
+
+from llm_gateway.formats.breakdown import Breakdown
 
 type Headers = list[tuple[str, str]]
 type Kind = Literal["inference", "auxiliary"]
@@ -22,11 +25,19 @@ class Call:
     id: str = field(default_factory=lambda: secrets.token_hex(20))
     started_at: int = field(default_factory=now_ms)
     first_byte_ms: int | None = None
+    first_token_ms: int | None = None
     duration_ms: int | None = None
     status: int | None = None
     outcome: Outcome = "in_progress"
     interpreted: bool | None = None
     response_headers: Headers = field(default_factory=list)
+    breakdown: Breakdown | None = None
+
+
+@dataclass(frozen=True)
+class Arrival:
+    elapsed_ms: int
+    received_bytes: int
 
 
 @dataclass(frozen=True)
@@ -37,6 +48,7 @@ class UnredactedExchange:
     response_headers: Headers = field(repr=False)
     response_body: bytes = field(repr=False)
     ended: Literal["complete", "interrupted", "unreachable"]
+    arrivals: Sequence[Arrival] = ()
 
     @property
     def size(self) -> int:

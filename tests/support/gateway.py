@@ -31,22 +31,37 @@ class Gateway:
         self.state = home / "state" / "llm-gateway"
         self.database_file = self.data / "gateway.db"
         self.config_file = home / "config" / "llm-gateway" / "config.toml"
-        self.config_file.parent.mkdir(parents=True)
+        self.config_file.parent.mkdir(parents=True, exist_ok=True)
         self.config_file.write_text(f'[agents.claude]\nupstream = "{upstream}"\n')
         self.process: subprocess.Popen[str] | None = None
 
     def launch(self) -> subprocess.Popen[str]:
-        environment = os.environ | {
+        return subprocess.Popen(
+            self._command("serve", "--port", str(self.port)),
+            env=self._environment(),
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+    async def show(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        return await asyncio.to_thread(
+            subprocess.run,
+            self._command("show", *arguments),
+            env=self._environment(),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+
+    def _command(self, *arguments: str) -> list[str]:
+        return [sys.executable, "-m", "llm_gateway.cli", *arguments]
+
+    def _environment(self) -> dict[str, str]:
+        return os.environ | {
             "XDG_CONFIG_HOME": str(self.home / "config"),
             "XDG_DATA_HOME": str(self.home / "data"),
             "XDG_STATE_HOME": str(self.home / "state"),
         }
-        return subprocess.Popen(
-            [sys.executable, "-m", "llm_gateway.cli", "serve", "--port", str(self.port)],
-            env=environment,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
 
     async def start(self) -> None:
         self.process = self.launch()

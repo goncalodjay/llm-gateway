@@ -9,7 +9,7 @@ from multidict import CIMultiDict
 from yarl import URL
 
 from llm_gateway.proxy.headers import request_headers, response_headers
-from llm_gateway.recording.call import Call, UnredactedExchange
+from llm_gateway.recording.call import Arrival, Call, UnredactedExchange
 from llm_gateway.recording.recorder import Recorder
 from llm_gateway.recording.secrets import redact_headers, redact_path
 
@@ -125,6 +125,7 @@ class _Forwarding:
         self._call = call
         self._body = body
         self._received = bytearray()
+        self._arrivals: list[Arrival] = []
         self._response_headers: list[tuple[str, str]] = []
         self._ended = "interrupted"
         self._start = time.monotonic()
@@ -154,9 +155,8 @@ class _Forwarding:
         await response.prepare(self._request)
         try:
             async for chunk in provider.content.iter_any():
-                if self._call.first_byte_ms is None:
-                    self._call.first_byte_ms = self._elapsed_ms()
                 self._received += chunk
+                self._arrivals.append(Arrival(self._elapsed_ms(), len(self._received)))
                 await response.write(chunk)
         except aiohttp.ClientPayloadError, aiohttp.ClientConnectionError, ConnectionError:
             self._cut_agent_connection()
@@ -171,6 +171,8 @@ class _Forwarding:
 
     def finish(self) -> UnredactedExchange:
         self._call.duration_ms = self._elapsed_ms()
+        if self._arrivals:
+            self._call.first_byte_ms = self._arrivals[0].elapsed_ms
         return UnredactedExchange(
             call=self._call,
             request_headers=list(self._request.headers.items()),
@@ -178,6 +180,7 @@ class _Forwarding:
             response_headers=self._response_headers,
             response_body=bytes(self._received),
             ended=self._ended,
+            arrivals=self._arrivals,
         )
 
     def _elapsed_ms(self) -> int:
