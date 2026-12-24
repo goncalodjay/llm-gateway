@@ -5,33 +5,34 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 
 1. El agente llama a `http://127.0.0.1:8377/<agente>/<ruta>`.
 2. `proxy` la reenvía al proveedor y devuelve cada fragmento de la respuesta en cuanto llega, mientras guarda una copia en memoria.
-3. Al terminar, la copia pasa a la cola de `recording`. Un hilo propio la interpreta, oculta los secretos, extrae modelo, tokens, tiempos y herramientas pedidas, calcula su coste y la escribe en SQLite.
+3. Al terminar, la copia pasa a la cola de `recording`. Un hilo propio la interpreta, oculta los secretos, extrae modelo, tokens, tiempos y herramientas pedidas, calcula su coste, la escribe en SQLite y la asigna a su sesión y su consulta.
 
 `llm-gateway show` lee esa base directamente, en solo lectura y aunque el gateway esté parado.
 
 ## Carpetas
 - `src/llm_gateway/cli.py`: comandos. Sin reglas propias.
 - `src/llm_gateway/server.py`: une proxy y registro, y gestiona arranque y parada.
-- `src/llm_gateway/show.py`: busca una llamada por su hash y compone sus datos y sus partes.
+- `src/llm_gateway/show.py`: busca una sesión, consulta o llamada por su hash y compone sus datos.
 - `src/llm_gateway/config.py`: rutas de archivos y `config.toml`.
 - `src/llm_gateway/proxy/`: servidor y cliente HTTP, y las cabeceras que se reenvían.
 - `src/llm_gateway/recording/`: cola y hilo escritor, interpretación de cada llamada, ocultación de secretos y división del contenido.
-- `src/llm_gateway/formats/`: lectura de los protocolos (SSE, Anthropic Messages, compresión). `breakdown.py` define el resultado común a todos los protocolos.
+- `src/llm_gateway/formats/`: lectura de los protocolos (SSE, Anthropic Messages, compresión). `breakdown.py` y `conversation.py` definen el resultado común a todos los protocolos.
 - `src/llm_gateway/pricing/`: tarifas (`rates.toml` es la copia inicial), coste de cada llamada y gasto real del mes.
 - `src/llm_gateway/reprice.py`: pone precio a las llamadas que no tenían tarifa.
-- `src/llm_gateway/storage/`: esquema, migraciones y acceso a SQLite.
+- `src/llm_gateway/sessions/`: reglas para agrupar llamadas en sesiones y consultas, y sus totales. `context.py` elige las reglas de cada agente (`RULES`) y `claude_code.py` contiene las de Claude Code.
+- `src/llm_gateway/storage/`: esquema, migraciones y acceso a SQLite. `sessions.py` aplica las reglas de agrupación sobre la base.
 - `tests/`: refleja `src/llm_gateway/`. `tests/support/` tiene el proveedor local y el arranque del gateway real.
 
 ## Dependencias
-- `cli` -> `server` -> `proxy` y `recording`. `cli` -> `show` y `reprice` -> `storage`, `formats` y `pricing`.
+- `cli` -> `server` -> `proxy` y `recording`. `cli` -> `show` y `reprice` -> `storage`, `sessions`, `formats` y `pricing`.
 - `proxy` -> `recording` (le entrega las llamadas) y `formats` (qué compresiones se saben leer).
-- `recording` -> `formats` y `storage`. `storage` usa los tipos de `recording` (`call`, `content`) y de `formats` (`breakdown`).
+- `recording` -> `formats`, `sessions` y `storage`. `storage` -> `sessions` -> `formats`. `storage` usa los tipos de `recording` (`call`, `content`) y de `formats` (`breakdown`).
 - `recording`, `storage` y `config` -> `pricing` -> `formats`.
-- `formats`, `pricing` (salvo `rates_file.py`, que lee el archivo), `recording/secrets.py` y `recording/content.py` son lógica pura: no importan aiohttp ni sqlite3.
+- `formats`, `sessions`, `pricing` (salvo `rates_file.py`, que lee el archivo), `recording/secrets.py` y `recording/content.py` son lógica pura: no importan aiohttp ni sqlite3.
 - Sistemas externos: el proveedor (`https://api.anthropic.com`, desde `proxy/app.py`) y el archivo SQLite (desde `storage/database.py`).
 
 ## Convenciones
-- Un fallo de registro nunca llega al agente: se anota en `recording_gaps` con su motivo (`storage_error`, `interpretation_error`, `queue_full`).
+- Un fallo de registro nunca llega al agente: se anota en `recording_gaps` con su motivo (`storage_error`, `interpretation_error`, `queue_full`, `grouping_error`).
 - Lo desconocido es `NULL`, nunca 0.
 - Las categorías de tokens no se solapan, salvo `thinking_tokens`, que ya está dentro de `output_tokens` y no se suma.
 - El coste equivalente de API (`cost_picousd`) y el gasto real (`pricing/spend.py`) nunca se suman. Un coste desconocido es `NULL` con su motivo en `cost_missing`; 0 solo significa gratis.
@@ -45,7 +46,7 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 - Archivos con permisos 0600 y directorios 0700.
 - El esquema solo cambia añadiendo una migración al final de `MIGRATIONS`.
 - `uv run pytest` arranca el gateway como proceso real contra un proveedor local, con archivos temporales. `uv run pytest -m property` ejecuta aparte las propiedades críticas con entradas generadas.
-- Las expresiones de `recording/secrets.py` retienen el GIL: deben tardar un tiempo lineal con cualquier texto, o frenan también el reenvío.
+- Las expresiones de `recording/secrets.py` y `sessions/` retienen el GIL: deben tardar un tiempo lineal con cualquier texto, o frenan también el reenvío.
 
 ## Decisiones
 - **A1. aiohttp como servidor y cliente.** Cubre HTTP, streaming y WebSocket con una sola biblioteca, y permite reenviar los bytes sin interpretarlos.
@@ -65,3 +66,10 @@ Un gateway HTTP local entre los agentes de código y los proveedores de modelos.
 - **A15. El dinero se guarda en picodólares enteros.** Las sumas son exactas. La tarifa se convierte a picodólares por token una sola vez, ya con el modo rápido y el recargo de EE. UU. aplicados, y se guarda con la llamada; el coste es exactamente la suma de sus categorías por esa tarifa.
 - **A16. Un coste calculado no se vuelve a escribir.** Cambiar las tarifas solo afecta a llamadas nuevas, y `reprice` solo toca las que tienen `cost_missing = 'no_rate'`.
 - **A17. Las tarifas se leen del archivo del usuario en el hilo de registro.** Si no son válidas, el gateway sigue con las últimas buenas o con las del paquete y lo anota en el log. Una suscripción mal escrita en `config.toml` sí impide arrancar, como el resto de esa configuración.
+- **A18. Las llamadas se agrupan al terminar, con las reglas en `sessions` y la base en `storage/sessions.py`.** `calls.grouping_pending` marca las que faltan. Mientras queden llamadas anteriores sin agrupar, las nuevas esperan: agruparlas fuera de orden duplicaría sesiones inferidas.
+- **A19. Una consulta se identifica por el texto y la posición del último mensaje escrito por el usuario.** No cuentan los resultados de herramientas ni el texto que añade el agente (`<system-reminder>`, avisos automáticos, resúmenes). Si el historial se compacta a mitad, la posición cambia; se reconoce porque la llamada anterior terminó pidiendo herramientas y el historial nuevo no la continúa.
+- **A20. Un subagente se queda en la consulta donde apareció**, aunque el usuario escriba otra cosa mientras trabaja. Si terminó su primera llamada antes que la que abre la consulta, pasa a ella al abrirse.
+- **A21. Una sesión sin identificador se reconoce por el hash de su historial.** Cada llamada calcula el hash de todos los prefijos de sus mensajes y busca el más largo ya guardado, en sesiones con actividad en las últimas 24 h. Se ignora `cache_control`, que cambia entre llamadas.
+- **A22. Las sumas de sesiones y consultas se calculan al leer.** Guardarlas obligaría a corregirlas al agrupar o poner precio después.
+- **A23. Las llamadas que Claude Code hace por su cuenta son secundarias.** Las sugerencias, los resúmenes y las preguntas de `/btw` llevan las herramientas y el historial del hilo principal, así que se reconocen por su texto (`claude_code.py`). La búsqueda web solo lleva herramientas que ejecuta el proveedor, y esas no cuentan como herramientas del agente.
+- **A24. Tras interrumpir una herramienta, lo que escribe el usuario cuenta como mensaje suyo**, aunque Claude Code lo envíe en el mismo mensaje que el `tool_result`. Se toma solo el texto posterior a la marca de interrupción.

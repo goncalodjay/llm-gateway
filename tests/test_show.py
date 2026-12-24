@@ -103,7 +103,7 @@ async def test_an_unknown_prefix_is_reported(tmp_path, gateway, agent):
         for prefix in ("0" * 40, "zzzz", "\udcff" * 4):
             result = await home.show(prefix)
             assert (result.returncode, result.stdout) == (1, "")
-            assert "No existe ninguna llamada que empiece por" in result.stderr
+            assert "No existe ninguna llamada, consulta ni sesión que empiece por" in result.stderr
             assert "Traceback" not in result.stderr
     result = await gateway.show("abc")
     assert (result.returncode, "al menos 4 caracteres" in result.stderr) == (2, True)
@@ -121,10 +121,20 @@ async def test_an_ambiguous_prefix_lists_the_matches(tmp_path):
                 " VALUES (?, 'claude', 'inference', 'POST', '/v1/messages', 1, 'ok')",
                 (call_id,),
             )
+        session_id = "abcd3" + "0" * 35
+        connection.execute(
+            "INSERT INTO sessions (id, agent, started_at, last_activity_at)"
+            " VALUES (?, 'claude', 1, 1)",
+            (session_id,),
+        )
         connection.commit()
     result = await gateway.show("abcd")
     assert (result.returncode, result.stdout) == (1, "")
     assert [call_id in result.stderr for call_id in ids] == [True, True, False]
+    assert f"{ids[0]}  llamada" in result.stderr
+    assert f"{session_id}  sesión" in result.stderr
+    result = await gateway.show(session_id, "--part", "messages")
+    assert (result.returncode, "solo las llamadas tienen partes" in result.stderr) == (1, True)
 
 
 async def test_a_database_that_cannot_be_read_is_explained(tmp_path):

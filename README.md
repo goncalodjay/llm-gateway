@@ -13,14 +13,16 @@ ANTHROPIC_BASE_URL=http://127.0.0.1:8377/claude claude
 
 Claude Code conserva su inicio de sesión habitual. Mientras use el gateway, desactiva Remote Control.
 
-## Ver una llamada
+## Ver una sesión, una consulta o una llamada
 
 ```sh
 uv run llm-gateway show 3fa9c1d2
 uv run llm-gateway show 3fa9c1d2 --part tools
 ```
 
-Basta con los primeros 4 caracteres del hash. Sin `--part` muestra modelo, tokens, coste, tiempos, herramientas pedidas y el tamaño de cada parte. Las partes son `system`, `messages`, `tools`, `response`, `thinking` y `params`. Un dato que el proveedor no informó aparece como `null`.
+El hash puede ser de una sesión, de una consulta (un mensaje tuyo y todas las llamadas que causó, incluidas las de los subagentes) o de una llamada, y basta con sus 4 primeros caracteres. Una sesión muestra sus consultas y una consulta sus llamadas, con el coste y los tokens sumados; `partial` indica que a alguna llamada le falta ese dato.
+
+De una llamada, sin `--part`, muestra modelo, tokens, coste, tiempos, herramientas pedidas y el tamaño de cada parte. Las partes son `system`, `messages`, `tools`, `response`, `thinking` y `params`. Un dato que el proveedor no informó aparece como `null`.
 
 ## Configuración
 

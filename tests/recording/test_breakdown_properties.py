@@ -117,7 +117,7 @@ def test_breaking_down_a_call_again_leaves_the_same_data(usage, content, repetit
             database.save_finished(call, bodies)
 
             def saved():
-                return database.find_calls(call.id), database.read_tool_uses(call.id)
+                return database.find("calls", call.id), database.read_tool_uses(call.id)
 
             once = saved()
             for _ in range(repetitions):

@@ -9,8 +9,10 @@ from typing import Any, Literal
 from llm_gateway.formats.breakdown import Breakdown, Tokens
 from llm_gateway.pricing.cost import Cost
 from llm_gateway.pricing.spend import AgentCost
-from llm_gateway.recording.call import Call, Gap
+from llm_gateway.recording.call import Call, Gap, Headers
 from llm_gateway.recording.content import StoredBody, rebuild
+from llm_gateway.sessions.context import CallContext
+from llm_gateway.storage.sessions import EndedCall, group_call
 
 MIGRATIONS = (
     """
@@ -98,16 +100,55 @@ MIGRATIONS = (
         WHERE kind = 'inference' AND interpreted IS NULL AND outcome != 'in_progress';
     CREATE INDEX calls_without_rate ON calls (id) WHERE cost_missing = 'no_rate';
     """,
+    """
+    CREATE TABLE sessions (
+        id TEXT PRIMARY KEY,
+        agent TEXT NOT NULL,
+        reported_id TEXT,
+        project TEXT,
+        started_at INTEGER NOT NULL,
+        last_activity_at INTEGER NOT NULL,
+        history_hash TEXT,
+        history_length INTEGER,
+        history_at INTEGER,
+        UNIQUE (agent, reported_id)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX sessions_by_history ON sessions (history_hash) WHERE reported_id IS NULL;
+    CREATE INDEX sessions_by_activity ON sessions (last_activity_at);
+    CREATE TABLE turns (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER NOT NULL,
+        user_text TEXT,
+        text_hash TEXT,
+        position INTEGER,
+        opened_by_main INTEGER NOT NULL DEFAULT 0
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX turns_by_session ON turns (session_id, started_at);
+    ALTER TABLE calls ADD COLUMN session_id TEXT REFERENCES sessions (id) ON DELETE SET NULL;
+    ALTER TABLE calls ADD COLUMN turn_id TEXT REFERENCES turns (id) ON DELETE SET NULL;
+    ALTER TABLE calls ADD COLUMN thread TEXT CHECK (thread IN ('main', 'subagent', 'secondary'));
+    ALTER TABLE calls ADD COLUMN subagent_id TEXT;
+    ALTER TABLE calls ADD COLUMN parent_subagent_id TEXT;
+    ALTER TABLE calls ADD COLUMN grouping_pending INTEGER NOT NULL DEFAULT 0;
+    CREATE INDEX calls_by_session ON calls (session_id, started_at);
+    CREATE INDEX calls_by_turn ON calls (turn_id, started_at);
+    CREATE INDEX calls_without_group ON calls (started_at) WHERE grouping_pending = 1;
+    UPDATE calls SET grouping_pending = 1 WHERE outcome != 'in_progress';
+    """,
 )
 
 
 INTERRUPT = """
     UPDATE calls SET
         outcome = 'incomplete',
+        grouping_pending = 1,
         cost_missing = CASE kind WHEN 'inference' THEN 'unknown_tokens' END
     WHERE outcome = 'in_progress'
 """
 
+type Table = Literal["calls", "turns", "sessions"]
 type Access = Literal["own", "update", "read"]
 
 
@@ -182,6 +223,28 @@ class Database:
             (call_id,),
         )
 
+    def calls_without_group(self, limit: int) -> list[tuple[str, str, Headers]]:
+        rows = self._connection.execute(
+            "SELECT id, agent, request_headers FROM calls WHERE grouping_pending = 1"
+            " ORDER BY started_at LIMIT ?",
+            (limit,),
+        )
+        return [(call_id, agent, json.loads(headers)) for call_id, agent, headers in rows]
+
+    def save_group(self, call_id: str, context: CallContext) -> None:
+        with self._transaction():
+            pending = self._connection.execute(
+                "SELECT id, agent, kind = 'inference', started_at,"
+                " started_at + coalesce(duration_ms, 0)"
+                " FROM calls WHERE id = ? AND grouping_pending = 1",
+                (call_id,),
+            ).fetchone()
+            if pending is not None:
+                group_call(self._connection, EndedCall(*pending), context)
+
+    def give_up_group(self, call_id: str) -> None:
+        self._connection.execute("UPDATE calls SET grouping_pending = 0 WHERE id = ?", (call_id,))
+
     def calls_without_rate(self, after: str, limit: int) -> dict[str, Breakdown]:
         rows = self._rows(
             "SELECT * FROM calls WHERE cost_missing = 'no_rate' AND id > ? ORDER BY id LIMIT ?",
@@ -232,11 +295,21 @@ class Database:
         shape, layout = body
         return rebuild(shape, json.loads(layout), self._read_blob)
 
-    def find_calls(self, id_prefix: str) -> list[dict[str, Any]]:
+    def find(self, table: Table, id_prefix: str) -> list[dict[str, Any]]:
         beyond_any_hexadecimal = id_prefix + "g"
         return self._rows(
-            "SELECT * FROM calls WHERE id >= ? AND id < ? ORDER BY started_at",
+            f"SELECT * FROM {table} WHERE id >= ? AND id < ? ORDER BY started_at",
             (id_prefix, beyond_any_hexadecimal),
+        )
+
+    def calls_of(self, owner: Literal["session", "turn"], owner_id: str) -> list[dict[str, Any]]:
+        return self._rows(
+            f"SELECT * FROM calls WHERE {owner}_id = ? ORDER BY started_at, id", (owner_id,)
+        )
+
+    def turns_of(self, session_id: str) -> list[dict[str, Any]]:
+        return self._rows(
+            "SELECT * FROM turns WHERE session_id = ? ORDER BY started_at, id", (session_id,)
         )
 
     def read_tool_uses(self, call_id: str) -> list[dict[str, Any]]:
@@ -267,8 +340,9 @@ class Database:
             """
             INSERT INTO calls (
                 id, agent, kind, method, path, started_at, first_byte_ms, first_token_ms,
-                duration_ms, status, outcome, interpreted, request_headers, response_headers
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                duration_ms, status, outcome, interpreted, request_headers, response_headers,
+                grouping_pending
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (id) DO UPDATE SET
                 first_byte_ms = excluded.first_byte_ms,
                 first_token_ms = excluded.first_token_ms,
@@ -276,7 +350,8 @@ class Database:
                 status = excluded.status,
                 outcome = excluded.outcome,
                 interpreted = excluded.interpreted,
-                response_headers = excluded.response_headers
+                response_headers = excluded.response_headers,
+                grouping_pending = excluded.grouping_pending
             """,
             (
                 call.id,
@@ -293,6 +368,7 @@ class Database:
                 call.interpreted,
                 json.dumps(call.request_headers),
                 json.dumps(call.response_headers),
+                call.outcome != "in_progress",
             ),
         )
         if call.breakdown is not None:
