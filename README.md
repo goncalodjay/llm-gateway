@@ -25,6 +25,17 @@ llm-gateway service uninstall   # conserva los datos
 
 `disconnect` solo revierte la dirección; el resto de tus cambios se conserva, y si la cambiaste a mano después de conectar no la toca. Si un perfil ya usaba otra dirección, el gateway le reenvía las llamadas a ella, con prioridad sobre `upstream` de `config.toml`, hasta que conectes un perfil sin dirección propia.
 
+## Interfaz de terminal
+
+Necesita [Bun](https://bun.sh). Instala sus dependencias una vez, y otra si cambian al actualizar:
+
+```sh
+bun install --frozen-lockfile --cwd tui
+llm-gateway tui
+```
+
+Muestra el coste equivalente de API de todos los agentes, el gasto real del mes y, al entrar en un agente, su coste por día, modelos, latencia y sesiones recientes. Se actualiza sola al terminar cada llamada. La última línea indica las teclas. Pide un terminal de al menos 80x24.
+
 ## Ver una sesión, una consulta o una llamada
 
 ```sh
@@ -105,6 +116,9 @@ billing = "api"
 ```sh
 uv run pytest
 uv run pytest -m property
+cd tui && bunx tsc --noEmit && bun test
 ```
+
+Las pruebas de `tui/` arrancan el gateway real con el Python de `.venv`, así que necesitan `uv sync` antes.
 
 La estructura y las decisiones están en [ARCHITECTURE.md](ARCHITECTURE.md).

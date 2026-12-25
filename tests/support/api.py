@@ -59,6 +59,7 @@ def save_call(
     model: str = "claude-opus-5-6",
     request: Any = None,
     kind: str = "inference",
+    project: str | None = None,
 ) -> str:
     call = Call(agent, kind, "POST", "/v1/messages", [], started_at=started_at, outcome=outcome)
     call.duration_ms, call.first_token_ms, call.interpreted = duration, duration // 10, True
@@ -69,7 +70,11 @@ def save_call(
     database.save_finished(call, {} if request is None else {"request": split_json(request)})
     message = UserMessage(f"consulta {started_at}", 0)
     context = CallContext(
-        session=session, user_message=message, history=(call.id,), has_agent_tools=True
+        session=session,
+        project=project,
+        user_message=message,
+        history=(call.id,),
+        has_agent_tools=True,
     )
     database.save_group(call.id, context)
     return call.id
