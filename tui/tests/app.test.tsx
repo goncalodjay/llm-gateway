@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { rm, writeFile } from "node:fs/promises"
+import { GatewayClient } from "../src/api/client"
 import { widthOf } from "../src/text"
 import { Gateway } from "./support/gateway"
 import { openTui } from "./support/screen"
@@ -55,12 +56,10 @@ test("a finished call changes the figures and keeps the selection", async () => 
   using tui = await openTui(gateway)
 
   await tui.shows("3,50 US$", "› Codex")
-  tui.keys.pressKey("j")
-  await tui.shows("› Claude Code")
   await gateway.callClaude()
-  await tui.shows("5,90 US$", "› Claude Code")
+  await tui.shows("5,90 US$", "› Codex")
   const order = (await tui.lines()).filter((line) => /Claude Code|Codex/.test(line))
-  expect(order[0]).toContain("› Claude Code")
+  expect(order[0]).toContain("Claude Code")
 })
 
 test("a stopped gateway is reported, keeps the last data and recovers alone", async () => {
@@ -88,6 +87,29 @@ test("a missing or rejected token names its file", async () => {
   await rm(gateway.tokenFile)
   tui.keys.pressKey("r")
   await tui.shows(`No se puede leer el token de ${gateway.tokenFile}`)
+})
+
+test("the token is not sent to a port held by another user", async () => {
+  await using gateway = await Gateway.create()
+  await gateway.start()
+  await gateway.stop()
+  const received: (string | null)[] = []
+  using _server = Bun.serve({
+    port: Number(new URL(gateway.url).port),
+    hostname: "127.0.0.1",
+    fetch: (request) => {
+      received.push(request.headers.get("authorization"))
+      return Response.json({})
+    },
+  })
+  const someoneElse = process.getuid!() + 1
+
+  const asked = new GatewayClient(gateway.url, gateway.tokenFile, someoneElse).get("/summary")
+  await expect(asked).rejects.toThrow("Otro usuario ocupa el puerto")
+  expect(received).toEqual([])
+
+  await new GatewayClient(gateway.url, gateway.tokenFile).get("/summary")
+  expect(received[0]).toStartWith("Bearer ")
 })
 
 test("an agent shows days without price and neutralizes hostile or long names", async () => {

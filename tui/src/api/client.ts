@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises"
 import { neutralized } from "../text"
+import { holderOf } from "./listener"
 
 const ANSWER_MS = 10_000
 
@@ -16,6 +17,7 @@ export class GatewayClient {
   constructor(
     private readonly url: string,
     private readonly tokenFile: string,
+    private readonly user = process.getuid?.(),
   ) {}
 
   async get<T>(path: string): Promise<T> {
@@ -42,6 +44,9 @@ export class GatewayClient {
   }
 
   private async request(path: string, signal: AbortSignal): Promise<Response> {
+    const holder = await holderOf(Number(new URL(this.url).port || 80), this.user)
+    if (holder === "nobody") throw stopped()
+    if (holder === "another user") throw this.portTaken()
     const token = await readFile(this.tokenFile, "utf8").then(
       (text) => text.trim(),
       () => "",
@@ -59,6 +64,13 @@ export class GatewayClient {
     if (response.status === 401) throw this.withoutAccess(token !== "")
     if (!response.ok) throw await this.failure(response)
     return response
+  }
+
+  private portTaken(): GatewayProblem {
+    return new GatewayProblem(
+      `Otro usuario ocupa el puerto de ${this.url}`,
+      "No se le envía el token. Cambia port en config.toml o libera el puerto, y reinicia el gateway",
+    )
   }
 
   private withoutAccess(hasToken: boolean): GatewayProblem {

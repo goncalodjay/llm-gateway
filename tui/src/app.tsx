@@ -1,9 +1,9 @@
 import { useKeyboard, useTerminalDimensions } from "@opentui/react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import type { GatewayClient } from "./api/client"
 import { type AgentDetail, type Period, PERIODS, type Summary } from "./api/types"
 import { agentName } from "./format"
-import { AT_THE_TOP, type ListPosition } from "./list-position"
+import { anchored, AT_THE_TOP, type ListPosition } from "./list-position"
 import { AgentScreen } from "./screens/agent"
 import { COLORS, MARGIN, Screen, Waiting } from "./screens/parts"
 import { SummaryScreen } from "./screens/summary"
@@ -29,6 +29,16 @@ export function App({ client, configFile, onQuit }: AppProps) {
     client,
     `${path}?period=${period}`,
   )
+  useEffect(() => {
+    if (data === undefined) return
+    if ("agents" in data) {
+      const agents = data.agents.map((usage) => usage.agent)
+      setAgentPosition((position) => anchored(agents, position))
+    } else {
+      const sessions = data.sessions.map((session) => session.id)
+      setSessionPosition((position) => anchored(sessions, position))
+    }
+  }, [data])
   const isTooSmall = terminal.width < SMALLEST.width || terminal.height < SMALLEST.height
 
   useKeyboard((key) => {

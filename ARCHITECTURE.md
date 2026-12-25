@@ -20,7 +20,7 @@ La API de lectura (`/api/v1`) sirve esos datos a la TUI (`tui/`, en TypeScript c
 - `src/llm_gateway/agents/`: conexión reversible de cada agente. `claude_code.py` sabe dónde está su configuración, `json_text.py` la edita, `connection.py` conecta y desconecta y `registry.py` guarda las conexiones y el destino de cada agente.
 - `src/llm_gateway/service/`: unidad de systemd y comprobación de que el gateway responde.
 - `src/llm_gateway/tui.py`: abre la TUI con Bun y le pasa la dirección, el archivo del token y el de configuración.
-- `tui/src/`: proyecto Bun aparte. `main.tsx` abre y cierra el terminal; `app.tsx` tiene el periodo, la pantalla y las teclas comunes; `screens/`, cada pantalla; `api/`, el cliente HTTP y los tipos de las respuestas; `use-live.ts` y `refresher.ts`, cuándo se recargan los datos; `format.ts`, `text.ts`, `chart.ts` y `list-position.ts`, lógica pura de presentación.
+- `tui/src/`: proyecto Bun aparte. `main.tsx` abre y cierra el terminal; `app.tsx` tiene el periodo, la pantalla y las teclas comunes; `screens/`, cada pantalla; `api/`, el cliente HTTP, los tipos de las respuestas y la comprobación del puerto; `use-live.ts` y `refresher.ts`, cuándo se recargan los datos; `format.ts`, `text.ts`, `chart.ts` y `list-position.ts`, lógica pura de presentación.
 - `tui/tests/`: dibuja la TUI en memoria contra el gateway real. `tests/support/seed.py` llena su base.
 - `src/llm_gateway/files.py`: sustitución atómica de archivos.
 - `src/llm_gateway/config.py`: rutas de archivos y `config.toml`.
@@ -103,4 +103,5 @@ La API de lectura (`/api/v1`) sirve esos datos a la TUI (`tui/`, en TypeScript c
 - **A37. La conexión de `/events` usa un búfer de envío pequeño.** Con el normal, el sistema retiene megabytes de avisos y un cliente parado no se desconectaría hasta mucho después de acumular 1000.
 - **A38. La TUI se abre desde su propia carpeta y sin proxy.** Bun ejecuta lo que indique el `bunfig.toml` de la carpeta actual, que puede ser de cualquier proyecto, y enviaría el token al proxy de `HTTP_PROXY` aunque la dirección sea local.
 - **A39. Un aviso de `/events` solo indica que hay que recargar.** La TUI pide de nuevo la pantalla entera, como mucho una vez por segundo y nunca dos a la vez. Así, perder avisos o la conexión no deja cifras erróneas: al volver a conectar, recarga.
-- **A40. La selección de una lista sigue al elemento, no a su posición.** El orden cambia con cada llamada; por posición, Enter abriría otro agente.
+- **A40. La selección de una lista sigue al elemento, no a su posición.** El orden cambia con cada llamada; por posición, Enter abriría otro agente. También el primero, seleccionado al abrir, se fija al recibir los datos. Una lista sin desplazar sigue mostrando los elementos nuevos.
+- **A41. La TUI comprueba de quién es el puerto antes de enviar el token.** Con el gateway parado, otro usuario de la máquina podría ocuparlo. `api/listener.ts` lo consulta en `/proc/net/tcp`; donde no existe, como en macOS, no se comprueba.
