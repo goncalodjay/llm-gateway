@@ -8,22 +8,29 @@ from typing import Any
 from llm_gateway.formats.anthropic import content_parts
 from llm_gateway.formats.breakdown import PART_NAMES, Parts, Tokens
 from llm_gateway.pricing.cost import as_usd
+from llm_gateway.sessions.context import context_of
 from llm_gateway.sessions.totals import Totals, totals_of
 from llm_gateway.storage.database import Database
 
 TIMES = ("first_byte_ms", "first_token_ms", "duration_ms")
 
 
-def session_view(database: Database, session: dict[str, Any]) -> dict[str, Any]:
+def session_view(
+    database: Database, session: dict[str, Any], *, after: int = 0, limit: int | None = None
+) -> dict[str, Any]:
     calls = database.calls_of("session", session["id"])
     calls_by_turn = defaultdict(list)
     for call in calls:
         calls_by_turn[call["turn_id"]].append(call)
     tools = database.tools_by_turn(session["id"])
+    turns = list(enumerate(database.turns_of(session["id"]), start=1))
+    page = turns[after:] if limit is None else turns[after : after + limit]
     return {
         "type": "session",
         **session_summary(session),
         **totals_view(totals_of(calls)),
+        "turn_count": len(turns),
+        "in_progress": _calls_in_progress(database, session),
         "turns": [
             {
                 "id": turn["id"],
@@ -36,9 +43,27 @@ def session_view(database: Database, session: dict[str, Any]) -> dict[str, Any]:
                     for name, count in tools.get(turn["id"], {}).items()
                 ],
             }
-            for order, turn in enumerate(database.turns_of(session["id"]), start=1)
+            for order, turn in page
         ],
     }
+
+
+def _calls_in_progress(database: Database, session: Mapping[str, Any]) -> list[dict[str, Any]]:
+    if session["reported_id"] is None:
+        return []
+    calls = []
+    for call in database.calls_in_progress(session["agent"]):
+        names = {name.lower(): value for name, value in json.loads(call["request_headers"])}
+        context = context_of(session["agent"], names, None)
+        if context.session == session["reported_id"]:
+            calls.append(
+                {
+                    "id": call["id"],
+                    "started_at": date_view(call["started_at"]),
+                    "subagent_id": context.subagent,
+                }
+            )
+    return calls
 
 
 def session_summary(session: Mapping[str, Any]) -> dict[str, Any]:
@@ -54,12 +79,10 @@ def session_summary(session: Mapping[str, Any]) -> dict[str, Any]:
 
 def turn_view(database: Database, turn: dict[str, Any]) -> dict[str, Any]:
     calls = database.calls_of("turn", turn["id"])
-    siblings = [other["id"] for other in database.turns_of(turn["session_id"])]
     return {
         "type": "turn",
         "id": turn["id"],
-        "session_id": turn["session_id"],
-        "order": siblings.index(turn["id"]) + 1,
+        **turn_place(database, turn),
         "user_text": turn["user_text"],
         **_limits(turn),
         **totals_view(totals_of(calls)),
@@ -76,6 +99,11 @@ def turn_view(database: Database, turn: dict[str, Any]) -> dict[str, Any]:
             for call in calls
         ],
     }
+
+
+def turn_place(database: Database, turn: Mapping[str, Any]) -> dict[str, Any]:
+    siblings = [other["id"] for other in database.turns_of(turn["session_id"])]
+    return {"session_id": turn["session_id"], "order": siblings.index(turn["id"]) + 1}
 
 
 def call_view(database: Database, call: dict[str, Any], parts: Parts | None) -> dict[str, Any]:

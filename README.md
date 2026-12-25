@@ -34,7 +34,15 @@ bun install --frozen-lockfile --cwd tui
 llm-gateway tui
 ```
 
-Muestra el coste equivalente de API de todos los agentes, el gasto real del mes y, al entrar en un agente, su coste por día, modelos, latencia y sesiones recientes. Se actualiza sola al terminar cada llamada. La última línea indica las teclas. Pide un terminal de al menos 80x24.
+Muestra el coste equivalente de API de todos los agentes, el gasto real del mes y, al entrar en un agente, su coste por día, modelos, latencia y sesiones recientes. De ahí se entra en una sesión, con sus consultas y las llamadas de cada una, y en una llamada, con todo lo que se envió y se recibió. Se actualiza sola al empezar y al terminar cada llamada. Pide un terminal de al menos 80x24.
+
+La última línea indica las teclas principales:
+
+- Flechas, RePág, AvPág, Inicio y Fin se mueven; Enter abre y Esc vuelve. En una sesión, Fin sigue lo nuevo según llega.
+- `/` busca por hash o por texto desde cualquier pantalla.
+- En una llamada, izquierda y derecha o `1` a `7` cambian de pestaña, y `[` y `]` van a la llamada anterior o siguiente de la consulta.
+- `y` copia el hash completo de lo seleccionado, salvo en la búsqueda. Si el terminal no admite copiar, lo muestra.
+- `p` cambia el periodo, `r` recarga y `q` sale.
 
 ## Ver una sesión, una consulta o una llamada
 
@@ -61,7 +69,8 @@ curl -H "Authorization: Bearer $(cat ~/.local/state/llm-gateway/api-token)" \
 | `/summary?period=` | coste, tokens, llamadas y errores en total y por agente; gasto real del mes, aparte |
 | `/agents/{agente}?period=` | coste por día, modelos, latencia mediana y 20 últimas sesiones |
 | `/sessions?agent=&cursor=&limit=` | sesiones, primero las que empezaron más tarde |
-| `/sessions/{id}`, `/turns/{id}`, `/calls/{id}` | una sesión, una consulta o una llamada |
+| `/sessions/{id}?after=&limit=` | una sesión, sus llamadas en curso y sus consultas; `after` es el número de la última ya leída |
+| `/turns/{id}`, `/calls/{id}` | una consulta o una llamada |
 | `/calls/{id}/parts/{parte}` | el contenido de una parte |
 | `/search?q=&agent=&cursor=&limit=` | busca por hash y por texto |
 | `/events` | avisos en vivo (SSE) |

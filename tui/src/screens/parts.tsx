@@ -1,7 +1,8 @@
-import type { ReactNode } from "react"
+import { type ReactNode, useEffect } from "react"
 import type { GatewayProblem } from "../api/client"
 import { PERIODS, type Period } from "../api/types"
 import { dayRange, PERIOD_NAMES } from "../format"
+import { anchored, type ListPosition } from "../list-position"
 import { fitted, widthOf } from "../text"
 
 export const COLORS = {
@@ -11,6 +12,7 @@ export const COLORS = {
   accent: "#7cc7ff",
   warning: "#f2c14e",
   selected: "#26405a",
+  model: "#9ed99a",
 }
 export const MARGIN = 1
 
@@ -38,27 +40,44 @@ export function Selectable({ children, selected }: { children: string; selected:
 
 export interface ScreenProps {
   title: string
-  period: Period
+  subtitle: string
   width: number
   keys: string[]
-  days?: { from: string; to: string }
-  problem?: GatewayProblem
+  warning: string
   children: ReactNode
 }
 
 export const FRAME_LINES = 4
 
-export function Screen({ title, period, width, keys, days, problem, children }: ScreenProps) {
+export function periodLine(
+  period: Period,
+  days: { from: string; to: string } | undefined,
+  width: number,
+): string {
   const periods = PERIODS.map((each) =>
     each === period ? `[${PERIOD_NAMES[each]}]` : ` ${PERIOD_NAMES[each]} `,
   ).join(" ")
   const range = days ? dayRange(days.from, days.to) : ""
-  const stale = problem && days ? `⚠ Datos desactualizados: ${problem.title}` : ""
+  return periods + fitted(range, width - widthOf(periods), "right")
+}
+
+export function useAnchored(
+  keys: string[],
+  position: ListPosition,
+  onMove: (position: ListPosition) => void,
+): void {
+  useEffect(() => {
+    const fixed = anchored(keys, position)
+    if (fixed !== position) onMove(fixed)
+  })
+}
+
+export function Screen({ title, subtitle, width, keys, warning, children }: ScreenProps) {
   return (
     <box flexDirection="column" width="100%" height="100%" paddingLeft={MARGIN} paddingRight={MARGIN}>
       <Line color={COLORS.accent}>{fitted(title, width)}</Line>
-      <Line>{periods + fitted(range, width - widthOf(periods), "right")}</Line>
-      <Line color={COLORS.warning}>{fitted(stale, width)}</Line>
+      <Line>{fitted(subtitle, width)}</Line>
+      <Line color={COLORS.warning}>{fitted(warning, width)}</Line>
       <box flexDirection="column" flexGrow={1} flexShrink={1} overflow="hidden">
         {children}
       </box>

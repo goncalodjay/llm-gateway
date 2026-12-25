@@ -1,4 +1,4 @@
-import type { Cost, Period, Tokens } from "./api/types"
+import type { CallDetail, Cost, Outcome, Period, Tokens } from "./api/types"
 
 const AGENT_NAMES: Record<string, string> = {
   claude: "Claude Code",
@@ -13,10 +13,33 @@ export const PERIOD_NAMES: Record<Period, string> = {
   "30d": "30 días",
   month: "Este mes",
 }
+const OUTCOME_NAMES: Record<Outcome, string> = {
+  in_progress: "en curso",
+  ok: "correcta",
+  incomplete: "incompleta",
+  provider_error: "error del proveedor",
+  gateway_error: "error del gateway",
+}
 const SMALLEST_SHOWN = 0.0001
 
 export function agentName(agent: string): string {
   return AGENT_NAMES[agent] ?? agent
+}
+
+export function outcomeName(outcome: Outcome): string {
+  return OUTCOME_NAMES[outcome]
+}
+
+export function rateName({ cost: { missing, applied_rate: rate } }: CallDetail): string {
+  if (rate === null) return missing === "no_rate" ? "sin tarifa para este modelo" : "sin aplicar"
+  const conditions = [
+    ...(rate.speed === "fast" ? ["modo rápido"] : []),
+    ...(rate.above_prompt_tokens === null
+      ? []
+      : [`más de ${count(rate.above_prompt_tokens)} tokens de entrada`]),
+    ...(rate.inference_geo === "us" ? ["recargo de EE. UU."] : []),
+  ]
+  return conditions.length ? `${rate.model} (${conditions.join(", ")})` : rate.model
 }
 
 export function money(amount: string, currency = "USD"): string {
@@ -31,6 +54,33 @@ export function money(amount: string, currency = "USD"): string {
     maximumFractionDigits: digits,
   })
   return formatter.format(amount as Intl.StringNumericLiteral).replaceAll("\u00a0", " ")
+}
+
+export function exactMoney(usd: string): string {
+  return new Intl.NumberFormat("es-ES", {
+    style: "currency",
+    currency: "USD",
+    useGrouping: "always",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 12,
+  })
+    .format(usd as Intl.StringNumericLiteral)
+    .replaceAll("\u00a0", " ")
+}
+
+const PICOUSD_PER_USD = 1_000_000_000_000n
+
+export function usdOf(picousd: bigint): string {
+  const fraction = (picousd % PICOUSD_PER_USD).toString().padStart(12, "0")
+  return `${picousd / PICOUSD_PER_USD}.${fraction}`
+}
+
+export function shortHash(id: string): string {
+  return id.slice(0, 8)
+}
+
+export function shortProject(project: string | null): string {
+  return project?.split("/").slice(-2).join("/") ?? "sin proyecto"
 }
 
 export function cost({ usd, partial, unpriced_calls }: Cost): string {

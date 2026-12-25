@@ -62,7 +62,10 @@ def create_api(
         lambda db, request: reports.agent_detail(db, request.match_info, request.query),
     )
     add("/sessions", lambda db, request: reports.sessions(db, request.query))
-    add("/sessions/{id}", lambda db, request: reports.session(db, request.match_info))
+    add(
+        "/sessions/{id}",
+        lambda db, request: reports.session(db, request.match_info, request.query),
+    )
     add("/turns/{id}", lambda db, request: reports.turn(db, request.match_info))
     add("/calls/{id}", lambda db, request: reports.call(db, request.match_info))
     add("/calls/{id}/parts/{part}", lambda db, request: reports.part(db, request.match_info))

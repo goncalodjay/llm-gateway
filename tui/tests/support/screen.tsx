@@ -5,10 +5,14 @@ import type { Gateway } from "./gateway"
 
 const PATIENCE_MS = 8000
 
-export async function openTui(gateway: Gateway, size = { width: 80, height: 24 }) {
+export async function openTui(
+  gateway: Gateway,
+  size = { width: 80, height: 24 },
+  client = new GatewayClient(gateway.url, gateway.tokenFile),
+) {
   const setup = await testRender(
     <App
-      client={new GatewayClient(gateway.url, gateway.tokenFile)}
+      client={client}
       configFile={gateway.configFile}
       onQuit={() => undefined}
     />,
@@ -23,6 +27,7 @@ export async function openTui(gateway: Gateway, size = { width: 80, height: 24 }
   const line = async (text: string) => (await lines()).find((each) => each.includes(text)) ?? ""
   return {
     keys: setup.mockInput,
+    renderer: setup.renderer,
     resize: setup.resize,
     lines,
     line,

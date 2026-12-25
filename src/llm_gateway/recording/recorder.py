@@ -136,6 +136,8 @@ class Recorder:
             self._group(
                 database, call_id, agent, headers, lambda: database.read_body(call_id, "request")
             )
+        if pending:
+            self._announce("call.finished", pending[-1][0])
         return bool(pending)
 
     def _index_previous_calls(self) -> None:

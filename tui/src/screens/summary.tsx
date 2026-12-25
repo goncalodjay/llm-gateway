@@ -10,9 +10,9 @@ import {
   monthName,
   quantity,
 } from "../format"
-import { type ListPosition, moved, selectedIndex } from "../list-position"
+import { type ListPosition, listStep, moved, selectedIndex } from "../list-position"
 import { fitted, table, widthOf } from "../text"
-import { COLORS, FRAME_LINES, Line, Selectable } from "./parts"
+import { COLORS, FRAME_LINES, Line, Selectable, useAnchored } from "./parts"
 
 const FIXED_LINES = 6
 
@@ -30,8 +30,9 @@ export function SummaryScreen(props: SummaryScreenProps) {
   const { summary, configFile, width, height, position, onMove, onOpen } = props
   const agents = summary.agents.map((usage) => usage.agent)
   const selected = selectedIndex(agents, position)
+  useAnchored(agents, position, onMove)
   useKeyboard((key) => {
-    const step = arrowStep(key)
+    const step = listStep(key, agents.length)
     if (step) onMove(moved(agents, position, agents.length, step))
     const agent = agents[selected]
     if (key.name === "return" && agent) onOpen(agent)
@@ -76,12 +77,6 @@ export function SummaryScreen(props: SummaryScreenProps) {
       />
     </>
   )
-}
-
-export function arrowStep(key: { name: string; ctrl: boolean }): number {
-  if (key.ctrl) return 0
-  if (key.name === "down" || key.name === "j") return 1
-  return key.name === "up" || key.name === "k" ? -1 : 0
 }
 
 export function usageCells(name: string, usage: Usage): string[] {
