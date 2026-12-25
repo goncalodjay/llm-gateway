@@ -96,7 +96,7 @@ export function App({ client, configFile, onQuit }: AppProps) {
     setCopied(
       isCopied(id)
         ? `Hash de ${name} copiado: ${id}`
-        : `El terminal no admite copiar. Hash de ${name}: ${id}`,
+        : `El terminal no admite copiar: ${id}`,
     )
   }
 

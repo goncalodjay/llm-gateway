@@ -41,7 +41,7 @@ La última línea indica las teclas principales:
 - Flechas, RePág, AvPág, Inicio y Fin se mueven; Enter abre y Esc vuelve. En una sesión, Fin sigue lo nuevo según llega.
 - `/` busca por hash o por texto desde cualquier pantalla.
 - En una llamada, izquierda y derecha o `1` a `7` cambian de pestaña, y `[` y `]` van a la llamada anterior o siguiente de la consulta.
-- `y` copia el hash completo de lo seleccionado. Si el terminal no admite copiar, lo muestra.
+- `y` copia el hash completo de lo seleccionado, salvo en la búsqueda. Si el terminal no admite copiar, lo muestra.
 - `p` cambia el periodo, `r` recarga y `q` sale.
 
 ## Ver una sesión, una consulta o una llamada

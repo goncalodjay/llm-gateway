@@ -77,7 +77,7 @@ test("each tab shows its part, the token costs add up and hostile content is har
   await gateway.callClaude({
     request: {
       system: "Eres un ayudante",
-      tools: [TOOL],
+      tools: [TOOL, { name: { toString: 1 } }],
       messages: [
         { role: "user", content: "borra \u001b[2J la pantalla\nsegunda línea" },
         {
@@ -142,6 +142,8 @@ test("each tab shows its part, the token costs add up and hostile content is har
   await tui.shows("Primer byte", "Primer token", "Total")
 
   const copy = spyOn(tui.renderer, "copyToClipboardOSC52").mockReturnValue(false)
+  tui.resize(80, 24)
+  await tui.shows("Primer byte")
   tui.keys.pressKey("y")
   await tui.shows("no admite copiar")
   const [id] = copy.mock.calls[0]!
@@ -291,6 +293,9 @@ test("a long session loads by pages and reaches its last turn", async () => {
   const firstTurn = (await tui.line("› ▸ consulta")).match(/consulta (\d+)/)![1]
   tui.keys.pressKey("END")
   await tui.shows(`› ▸ consulta ${Number(firstTurn) + 249}`)
+  tui.keys.pressArrow("up")
+  tui.keys.pressEnter()
+  await tui.shows(`› ▾ consulta ${Number(firstTurn) + 248}`, "claude-opus-5-6")
   tui.keys.pressKey("HOME")
   await tui.shows(`› ▸ consulta ${firstTurn}`)
 }, 30_000)

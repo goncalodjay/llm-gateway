@@ -13,7 +13,7 @@ import {
 import { firstVisible, listStep, moved, selectedIndex } from "../list-position"
 import { hasEveryTurn, type SessionRow, sessionRows } from "../session-rows"
 import { fitted, table, widthOf } from "../text"
-import type { SessionData, SessionView } from "../views"
+import { type SessionData, type SessionView, TURNS_PER_PAGE } from "../views"
 import { COLORS, FRAME_LINES, Line, Selectable, useAnchored } from "./parts"
 
 const FIXED_LINES = 5
@@ -47,6 +47,8 @@ export function SessionScreen(props: SessionScreenProps) {
   const isComplete = hasEveryTurn(data)
   const visible = height - FRAME_LINES - FIXED_LINES
   const last = rows.length - 1
+  const loadedPages = Math.ceil(turns.length / TURNS_PER_PAGE)
+  const pages = Math.max(view.pages, loadedPages)
   const position =
     view.followsEnd && last >= 0
       ? { key: ids[last]!, index: last, row: Math.min(last, visible - 1) }
@@ -72,7 +74,7 @@ export function SessionScreen(props: SessionScreenProps) {
     onChange({
       position: next,
       followsEnd: isComplete ? next.index === last : step === Infinity,
-      pages: !isComplete && isNearTheEnd ? view.pages + 1 : view.pages,
+      pages: !isComplete && isNearTheEnd ? loadedPages + 1 : pages,
     })
   }
 
@@ -80,7 +82,7 @@ export function SessionScreen(props: SessionScreenProps) {
     const openTurns = view.openTurns.includes(turn)
       ? view.openTurns.filter((open) => open !== turn)
       : [...view.openTurns, turn]
-    onChange({ openTurns, position: { ...position, key: turn }, followsEnd: false })
+    onChange({ openTurns, pages, position: { ...position, key: turn }, followsEnd: false })
   }
 
   const totals = [

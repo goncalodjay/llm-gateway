@@ -5,7 +5,7 @@ import { agentName, moment, shortHash } from "../format"
 import { firstVisible, listStep, moved, selectedIndex } from "../list-position"
 import { fitted, neutralized } from "../text"
 import type { SearchData, SearchView } from "../views"
-import { COLORS, FRAME_LINES, Line, Selectable, Waiting } from "./parts"
+import { COLORS, FRAME_LINES, Line, Selectable, useAnchored, Waiting } from "./parts"
 
 const FIXED_LINES = 2
 const LINES_PER_RESULT = 2
@@ -34,6 +34,7 @@ export function SearchScreen(props: SearchScreenProps) {
   const visible = Math.floor((height - FRAME_LINES - FIXED_LINES) / LINES_PER_RESULT)
   const selected = selectedIndex(ids, view.position)
   const first = firstVisible(ids, view.position, visible)
+  useAnchored(ids, view.position, (position) => onChange({ position }))
   useKeyboard((key) => {
     if (view.isTyping) return
     const step = listStep(key, visible)

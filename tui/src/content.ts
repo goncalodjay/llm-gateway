@@ -1,3 +1,5 @@
+import { neutralized } from "./text"
+
 export type Tone = "user" | "model" | "tool" | "result" | "note"
 
 export interface Section {
@@ -14,7 +16,7 @@ export function systemSections(content: unknown): Section[] {
 
 export function messageSections(content: unknown): Section[] {
   if (!Array.isArray(content)) return [{ tone: "note", text: readable(content) }]
-  const toolNames = new Map<unknown, unknown>()
+  const toolNames = new Map<unknown, string>()
   return content.flatMap((message, index) => {
     const { role, content: body } = fields(message)
     return blocksOf(body).map((block) => {
@@ -46,7 +48,7 @@ export function thinkingSections(content: unknown): Section[] {
 export function toolSections(tool: unknown): Section[] {
   const { name, description, input_schema: schema, ...others } = fields(tool)
   return [
-    { title: String(name ?? "sin nombre"), tone: "tool", text: readable(description ?? "") },
+    { title: named(name), tone: "tool", text: readable(description ?? "") },
     ...(schema === undefined
       ? []
       : [{ title: "Esquema", tone: "result" as const, text: asJson(schema) }]),
@@ -57,13 +59,13 @@ export function toolSections(tool: unknown): Section[] {
 }
 
 export function toolName(tool: unknown): string {
-  return String(fields(tool).name ?? "sin nombre")
+  return neutralized(named(fields(tool).name))
 }
 
 function blockSection(
   block: unknown,
   role: unknown,
-  toolNames: Map<unknown, unknown>,
+  toolNames: Map<unknown, string>,
 ): Section {
   const { type, text, name, id, input, partial_input: partial, ...rest } = fields(block)
   switch (type) {
@@ -71,9 +73,9 @@ function blockSection(
       return { ...speaker(role), text: readable(text) }
     case "tool_use":
     case "server_tool_use":
-      toolNames.set(id, name)
+      toolNames.set(id, named(name))
       return {
-        title: `Petición de herramienta: ${name ?? "sin nombre"}`,
+        title: `Petición de herramienta: ${named(name)}`,
         tone: "tool",
         text: partial === undefined ? argumentsText(input) : readable(partial),
       }
@@ -102,7 +104,7 @@ function blockSection(
 function speaker(role: unknown): { title: string; tone: Tone } {
   if (role === "user") return { title: "Usuario", tone: "user" }
   if (role === "assistant") return { title: "Modelo", tone: "model" }
-  return { title: role === "system" ? "Sistema" : String(role ?? "sin autor"), tone: "result" }
+  return { title: role === "system" ? "Sistema" : readable(role ?? "sin autor"), tone: "result" }
 }
 
 function argumentsText(input: unknown): string {
@@ -118,7 +120,7 @@ function argumentsText(input: unknown): string {
 function attachmentText(type: string, source: unknown): string {
   const { media_type: format, data } = fields(source)
   const size = typeof data === "string" ? `, ${data.length} caracteres en base64` : ""
-  return `[${type === "image" ? "Imagen" : "Documento"} ${format ?? ""}${size}]`
+  return `[${type === "image" ? "Imagen" : "Documento"} ${readable(format ?? "")}${size}]`
 }
 
 function textBlocks(content: unknown): string[] {
@@ -138,6 +140,10 @@ function blocksOf(content: unknown): unknown[] {
 
 function fields(value: unknown): Fields {
   return value !== null && typeof value === "object" ? (value as Fields) : {}
+}
+
+function named(name: unknown): string {
+  return readable(name ?? "sin nombre")
 }
 
 function readable(value: unknown): string {
