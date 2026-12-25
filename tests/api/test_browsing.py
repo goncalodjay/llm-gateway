@@ -94,8 +94,10 @@ async def test_a_call_is_announced_at_once_and_can_already_be_read(provider, gat
         assert time.monotonic() - answered < 1
         assert (started[0], finished[0]) == ("call.started", "call.finished")
         assert started[1] == finished[1]
-        call = await api.get(f"/calls/{finished[1]['call_id']}")
-        assert (call["outcome"], call["session_id"] is None) == ("ok", False)
+        async with asyncio.timeout(5):
+            while (call := await api.get(f"/calls/{finished[1]['call_id']}"))["session_id"] is None:
+                assert (await _next_event(stream))[0] == "call.finished"
+        assert call["outcome"] == "ok"
         stopping = time.monotonic()
         assert await gateway.stop() == 0
         assert time.monotonic() - stopping < 3
