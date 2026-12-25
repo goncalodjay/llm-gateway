@@ -112,3 +112,11 @@ async def test_status_lists_the_five_agents_and_a_later_change_of_provider(gatew
         "pi": "desconectado",
     }
     assert "usa otro proveedor" in shown
+
+    connected = file.read_text()
+    for broken in (
+        connected.replace("provider: ", "provider: opencode-go\n  provider: "),
+        connected.replace("base_url: \"", "base_url: !env \"", 1),
+    ):
+        file.write_text(broken)
+        assert f"{file.parent}  no se puede leer" in await run(gateway, "status")

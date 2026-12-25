@@ -10,6 +10,7 @@ GEMINI = "/models/gemini-4-argon:streamGenerateContent?alt=sse"
     ("upstream", "route", "address"),
     [
         (OPENCODE_GO, "/v1/chat/completions", f"{OPENCODE_GO}/chat/completions"),
+        (OPENCODE_GO, "/models/v1?next=/v1", f"{OPENCODE_GO}/models/v1?next=/v1"),
         (OPENCODE_GO, "/v1beta/x", f"{OPENCODE_GO}/v1beta/x"),
         (OPENCODE_GO, GEMINI, f"https://opencode.ai/inference/go/google/v1beta{GEMINI}"),
         ("https://otro.example/v1", GEMINI, f"https://otro.example/v1{GEMINI}"),

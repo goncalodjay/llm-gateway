@@ -21,6 +21,7 @@ from llm_gateway.formats.sse import complete_event_data
 END_OF_STREAM = "[DONE]"
 INSTRUCTION_ROLES = ("system", "developer")
 REASONING_FIELDS = ("reasoning_content", "reasoning")
+WRITTEN_FIELDS = (*REASONING_FIELDS, "content", "refusal")
 RESENT_WITH_OTHER_VALUES = (*REASONING_FIELDS, "reasoning_details", "cache_control")
 SHOWN_AS_BLOCKS = (*REASONING_FIELDS, "content", "tool_calls", "role", "tool_call_id")
 
@@ -51,7 +52,7 @@ def has_content(stream: str) -> bool:
 
 
 def _carries_content(delta: dict[str, Any]) -> bool:
-    return any(delta.get(field) for field in (*REASONING_FIELDS, "content", "tool_calls"))
+    return any(delta.get(field) for field in (*WRITTEN_FIELDS, "tool_calls"))
 
 
 def break_down(request: Any, response: Any, *, output_confirmed: bool) -> Breakdown:
@@ -296,7 +297,7 @@ class _Assembler:
                 continue
             if name == "tool_calls":
                 self._extend_calls(index, value)
-            elif name in (*REASONING_FIELDS, "content", "refusal"):
+            elif name in WRITTEN_FIELDS:
                 message[name] = message.get(name, "") + value
             elif isinstance(value, list):
                 message[name] = [*message.get(name, []), *value]

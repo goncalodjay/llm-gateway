@@ -179,10 +179,12 @@ class AgentConnections:
         try:
             text = _read(file)
             value = _address_in(adapter, file, _current(adapter, file, text))
+            with _explained(file):
+                is_used = text is None or adapter.uses_the_setting(text)
         except (CannotChange, OSError):
             return "unreadable"
         is_ours = known is not None or self._is_this_gateway(value)
-        if is_ours and text is not None and not adapter.uses_the_setting(text):
+        if is_ours and not is_used:
             return "other_provider"
         if value == self._address(agent):
             return "connected"
@@ -292,7 +294,8 @@ def _current(adapter: Adapter, file: Path, text: str | None) -> str | None:
 
 
 def _address_in(adapter: Adapter, file: Path, literal: str | None) -> str | None:
-    address = adapter.address(literal)
+    with _explained(file):
+        address = adapter.address(literal)
     if address is None or isinstance(address, str):
         return address
     raise CannotChange(f"{file}: {adapter.setting} debe ser un texto")

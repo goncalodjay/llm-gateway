@@ -82,7 +82,10 @@ class Hermes:
         return json.dumps(address)
 
     def address(self, literal: str | None) -> object:
-        return None if literal is None else YAML(typ="safe", pure=True).load(literal) or ""
+        try:
+            return None if literal is None else YAML(typ="safe", pure=True).load(literal) or ""
+        except (YAMLError, ValueError) as error:
+            raise InvalidSettings(f"tiene un valor no válido en {self.setting}") from error
 
     def is_empty(self, text: str) -> bool:
         return not text.strip()
