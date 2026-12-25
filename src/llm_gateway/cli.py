@@ -10,7 +10,7 @@ import traceback
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from llm_gateway.agents.claude_code import ADAPTERS
+from llm_gateway.agents.adapters import ADAPTERS
 from llm_gateway.agents.connection import CannotChange
 from llm_gateway.api.token import load_or_create_token
 from llm_gateway.commands import connect, disconnect, manage_service, status

@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from llm_gateway.formats.breakdown import Breakdown
+from llm_gateway.formats.common import ResponseLink
 from llm_gateway.pricing.cost import Cost
 
 type Headers = list[tuple[str, str]]
@@ -34,6 +35,7 @@ class Call:
     response_headers: Headers = field(default_factory=list)
     breakdown: Breakdown | None = None
     cost: Cost | None = None
+    link: ResponseLink = field(default_factory=ResponseLink)
 
 
 @dataclass(frozen=True)

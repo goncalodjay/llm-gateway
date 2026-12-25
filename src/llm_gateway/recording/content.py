@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-SPLIT_LISTS = ("system", "messages", "tools")
+SPLIT_LISTS = ("system", "messages", "tools", "input", "output")
 INLINE_LIMIT = 256
 
 type Shape = Literal["object", "value", "text"]

@@ -1,6 +1,6 @@
 # LLM Gateway
 
-Gateway HTTP local por el que pasan las llamadas a modelos de tus agentes de código. Las reenvía sin alterarlas y guarda qué se envió, qué respondió el modelo y cuánto tardó. Por ahora admite Claude Code.
+Gateway local por el que pasan las llamadas a modelos de tus agentes de código. Las reenvía sin alterarlas y guarda qué se envió, qué respondió el modelo y cuánto tardó. Admite Claude Code y Codex.
 
 ## Uso
 
@@ -10,11 +10,14 @@ Necesita [uv](https://docs.astral.sh/uv/) y Python 3.14.
 uv tool install --editable .
 llm-gateway service install
 llm-gateway connect claude
+llm-gateway connect codex
 ```
 
 `service install` deja el gateway funcionando como servicio de usuario de systemd: arranca solo y se recupera si falla. Tras actualizar el código, reinícialo con `systemctl --user restart llm-gateway`. Sin systemd, arráncalo a mano con `llm-gateway serve`.
 
 `connect claude` muestra el cambio, pide confirmación y dirige Claude Code al gateway. Conecta un solo perfil: el de `--config-dir`, el de `CLAUDE_CONFIG_DIR` o `~/.claude`. Claude Code conserva su inicio de sesión habitual, pero desactiva Remote Control mientras esté conectado. Reinicia las sesiones que ya estuvieran abiertas.
+
+`connect codex` hace lo mismo con `openai_base_url` en `config.toml` del perfil de `--config-dir`, de `CODEX_HOME` o de `~/.codex`. Sirve con el inicio de sesión de ChatGPT y con clave de API; el gateway distingue cada caso y usa el destino que corresponde. No conecta un perfil cuyo `model_provider` no sea `openai`, porque ese proveedor ignora la dirección.
 
 ```sh
 llm-gateway status              # servicio, perfiles conectados y última llamada
@@ -55,6 +58,8 @@ El hash puede ser de una sesión, de una consulta (un mensaje tuyo y todas las l
 
 De una llamada, sin `--part`, muestra modelo, tokens, coste, tiempos, herramientas pedidas y el tamaño de cada parte. Las partes son `system`, `messages`, `tools`, `response`, `thinking` y `params`. Un dato que el proveedor no informó aparece como `null`.
 
+Codex envía en cada llamada solo lo nuevo y se refiere a la anterior. El gateway reconstruye el contexto completo: `messages` lo trae entero y `context` indica cuántos de sus elementos vienen de llamadas anteriores (`inherited_messages`), cuál es la anterior y si está completo. `complete: false` significa que alguna no se registró o ya no conserva su contenido.
+
 ## API local
 
 El gateway sirve los datos en `http://127.0.0.1:8377/api/v1`, solo para leer y solo desde tu ordenador. El token se crea en el primer arranque; si lo borras, el siguiente arranque crea otro.
@@ -87,6 +92,8 @@ port = 8377
 [agents.claude]
 upstream = "https://api.anthropic.com"
 ```
+
+Codex usa `https://chatgpt.com/backend-api/codex` o `https://api.openai.com/v1` según el inicio de sesión. Un `upstream` distinto en `[agents.codex]` sustituye a los dos.
 
 ### Tarifas
 

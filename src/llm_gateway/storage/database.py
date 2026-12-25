@@ -2,7 +2,7 @@ import json
 import sqlite3
 from collections.abc import Iterable, Mapping
 from compression import zstd
-from dataclasses import asdict, fields
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any, Literal
 
@@ -179,6 +179,12 @@ MIGRATIONS = (
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX search_places_by_call ON search_places (call_id);
     """,
+    """
+    ALTER TABLE calls ADD COLUMN response_id TEXT;
+    ALTER TABLE calls ADD COLUMN previous_response_id TEXT;
+    CREATE INDEX calls_by_response ON calls (agent, response_id, started_at)
+        WHERE response_id IS NOT NULL;
+    """,
 )
 
 
@@ -206,6 +212,11 @@ class OutdatedDatabase(Exception):
 
 class DamagedContent(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class PreviousCall:
+    id: str | None
 
 
 class Database:
@@ -368,6 +379,17 @@ class Database:
         shape, layout = body
         return rebuild(shape, json.loads(layout), self._read_blob)
 
+    def previous_call(self, call_id: str) -> PreviousCall | None:
+        found = self._connection.execute(
+            "SELECT previous_response_id, (SELECT earlier.id FROM calls AS earlier"
+            " WHERE earlier.agent = calls.agent"
+            " AND earlier.response_id = calls.previous_response_id"
+            " AND earlier.started_at <= calls.started_at AND earlier.id != calls.id"
+            " ORDER BY earlier.started_at DESC LIMIT 1) FROM calls WHERE id = ?",
+            (call_id,),
+        ).fetchone()
+        return None if found is None or found[0] is None else PreviousCall(found[1])
+
     def find(self, table: Table, id_prefix: str) -> list[dict[str, Any]]:
         beyond_any_hexadecimal = id_prefix + "g"
         return self._rows(
@@ -436,8 +458,8 @@ class Database:
             INSERT INTO calls (
                 id, agent, kind, method, path, started_at, first_byte_ms, first_token_ms,
                 duration_ms, status, outcome, interpreted, request_headers, response_headers,
-                grouping_pending
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                grouping_pending, response_id, previous_response_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (id) DO UPDATE SET
                 first_byte_ms = excluded.first_byte_ms,
                 first_token_ms = excluded.first_token_ms,
@@ -446,7 +468,9 @@ class Database:
                 outcome = excluded.outcome,
                 interpreted = excluded.interpreted,
                 response_headers = excluded.response_headers,
-                grouping_pending = excluded.grouping_pending
+                grouping_pending = excluded.grouping_pending,
+                response_id = excluded.response_id,
+                previous_response_id = excluded.previous_response_id
             """,
             (
                 call.id,
@@ -464,6 +488,8 @@ class Database:
                 json.dumps(call.request_headers),
                 json.dumps(call.response_headers),
                 call.outcome != "in_progress",
+                call.link.response_id,
+                call.link.previous_response_id,
             ),
         )
         if call.breakdown is not None:

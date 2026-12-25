@@ -4,7 +4,7 @@
 Un gateway HTTP local entre los agentes de código y los proveedores de modelos. Flujo de una llamada:
 
 1. El agente llama a `http://127.0.0.1:8377/<agente>/<ruta>`.
-2. `proxy` la reenvía al proveedor y devuelve cada fragmento de la respuesta en cuanto llega, mientras guarda una copia en memoria.
+2. `proxy` la reenvía al proveedor y devuelve cada fragmento de la respuesta en cuanto llega, mientras guarda una copia en memoria. Codex usa una conexión WebSocket con muchas respuestas: cada una es una llamada.
 3. Al terminar, la copia pasa a la cola de `recording`. Un hilo propio la interpreta, oculta los secretos, extrae modelo, tokens, tiempos y herramientas pedidas, calcula su coste, la escribe en SQLite y la asigna a su sesión y su consulta.
 
 La API de lectura (`/api/v1`) sirve esos datos a la TUI (`tui/`, en TypeScript con OpenTUI sobre Bun), que `llm-gateway tui` abre. `llm-gateway show` lee esa base directamente, en solo lectura y aunque el gateway esté parado.
@@ -17,19 +17,20 @@ La API de lectura (`/api/v1`) sirve esos datos a la TUI (`tui/`, en TypeScript c
 - `src/llm_gateway/api/`: API local de lectura. `app.py` tiene las rutas, el token y los errores; `reports.py`, el contenido de cada respuesta; `events.py`, los avisos en vivo.
 - `src/llm_gateway/local_days.py`: límites de cada día en la zona horaria del sistema.
 - `src/llm_gateway/commands.py`: comandos `connect`, `disconnect`, `status` y `service`: textos, confirmación y códigos de salida.
-- `src/llm_gateway/agents/`: conexión reversible de cada agente. `claude_code.py` sabe dónde está su configuración, `json_text.py` la edita, `connection.py` conecta y desconecta y `registry.py` guarda las conexiones y el destino de cada agente.
+- `src/llm_gateway/agents/`: conexión reversible de cada agente. `adapter.py` define lo que necesita cada agente, `adapters.py` los reúne, `claude_code.py` y `codex.py` saben dónde está su configuración y cómo cambiarla (`json_text.py` edita el JSON), `connection.py` conecta y desconecta y `registry.py` guarda las conexiones y el destino de cada agente.
 - `src/llm_gateway/service/`: unidad de systemd y comprobación de que el gateway responde.
 - `src/llm_gateway/tui.py`: abre la TUI con Bun y le pasa la dirección, el archivo del token y el de configuración.
-- `tui/src/`: proyecto Bun aparte. `main.tsx` abre y cierra el terminal; `app.tsx` tiene el periodo, la pila de pantallas abiertas y las teclas comunes; `views.ts`, el estado de cada pantalla y qué pide a la API; `screens/`, cada pantalla; `api/`, el cliente HTTP, los tipos de las respuestas y la comprobación del puerto; `use-live.ts`, `use-part.ts` y `refresher.ts`, cuándo se cargan los datos; `content.ts` convierte el contenido de una llamada en texto; `session-rows.ts`, `token-costs.ts`, `format.ts`, `text.ts`, `chart.ts` y `list-position.ts`, lógica pura de presentación.
+- `tui/src/`: proyecto Bun aparte. `main.tsx` abre y cierra el terminal; `app.tsx` tiene el periodo, la pila de pantallas abiertas y las teclas comunes; `views.ts`, el estado de cada pantalla y qué pide a la API; `screens/`, cada pantalla; `api/`, el cliente HTTP, los tipos de las respuestas y la comprobación del puerto; `use-live.ts`, `use-part.ts` y `refresher.ts`, cuándo se cargan los datos; `content.ts` convierte el contenido de una llamada en texto y `responses-items.ts` adapta antes los elementos de OpenAI Responses; `session-rows.ts`, `token-costs.ts`, `format.ts`, `text.ts`, `chart.ts` y `list-position.ts`, lógica pura de presentación.
 - `tui/tests/`: dibuja la TUI en memoria contra el gateway real. `tests/support/seed.py` llena su base.
 - `src/llm_gateway/files.py`: sustitución atómica de archivos.
 - `src/llm_gateway/config.py`: rutas de archivos y `config.toml`.
-- `src/llm_gateway/proxy/`: servidor y cliente HTTP, y las cabeceras que se reenvían.
+- `src/llm_gateway/context.py`: reconstruye el contexto de una llamada que solo envió lo nuevo, a partir de las anteriores.
+- `src/llm_gateway/proxy/`: servidor y cliente HTTP, y las cabeceras que se reenvían. `websocket.py` une las dos conexiones WebSocket y `response_calls.py` separa sus mensajes en llamadas.
 - `src/llm_gateway/recording/`: cola y hilo escritor, interpretación de cada llamada, ocultación de secretos y división del contenido.
-- `src/llm_gateway/formats/`: lectura de los protocolos (SSE, Anthropic Messages, compresión). `breakdown.py` y `conversation.py` definen el resultado común a todos los protocolos.
+- `src/llm_gateway/formats/`: lectura de los protocolos (SSE, Anthropic Messages, OpenAI Responses, compresión). `protocols.py` elige el de cada agente; `anthropic.py` y `responses.py` ofrecen las mismas funciones. `breakdown.py` y `conversation.py` definen el resultado común a todos los protocolos.
 - `src/llm_gateway/pricing/`: tarifas (`rates.toml` es la copia inicial), coste de cada llamada y gasto real del mes.
 - `src/llm_gateway/reprice.py`: pone precio a las llamadas que no tenían tarifa.
-- `src/llm_gateway/sessions/`: reglas para agrupar llamadas en sesiones y consultas, y sus totales. `context.py` elige las reglas de cada agente (`RULES`) y `claude_code.py` contiene las de Claude Code.
+- `src/llm_gateway/sessions/`: reglas para agrupar llamadas en sesiones y consultas, y sus totales. `context.py` elige las reglas de cada agente (`RULES`) y `claude_code.py` y `codex.py` contienen las de cada uno.
 - `src/llm_gateway/storage/`: esquema, migraciones y acceso a SQLite. `sessions.py` aplica las reglas de agrupación sobre la base, `search.py` mantiene y consulta el índice de texto y `reading.py` hace las consultas de la API.
 - `tests/`: refleja `src/llm_gateway/`. `tests/support/` tiene el proveedor local y el arranque del gateway real.
 
@@ -38,11 +39,12 @@ La API de lectura (`/api/v1`) sirve esos datos a la TUI (`tui/`, en TypeScript c
 - `api` y `show` -> `views` -> `storage`, `sessions`, `formats` y `pricing`. `api` no escribe en la base; de `recording` solo usa los nombres de los avisos.
 - `cli` -> `commands` -> `agents`, `service` y `storage`. `agents` -> `config` y `files`; `service` -> `files`. Desconectar no usa la base: debe funcionar aunque esté dañada.
 - `cli` -> `tui.py` -> `config`. `tui/` solo conoce la API HTTP: no lee la base ni busca por su cuenta los archivos del gateway.
-- `proxy` -> `api/errors.py` (forma de los errores bajo `/api/v1`), `agents/registry.py` (a qué dirección reenvía), `recording` (le entrega las llamadas) y `formats` (qué compresiones se saben leer).
+- `proxy` -> `api/errors.py` (forma de los errores bajo `/api/v1`), `agents/registry.py` (a qué dirección reenvía), `recording` (le entrega las llamadas) y `formats` (qué compresiones se saben leer y qué evento cierra una respuesta).
+- `recording` y `views` -> `context.py` -> `storage` y `formats`.
 - `recording` -> `formats`, `sessions` y `storage`. `storage` -> `sessions` -> `formats`. `storage` usa los tipos de `recording` (`call`, `content`) y de `formats` (`breakdown`).
 - `recording`, `storage` y `config` -> `pricing` -> `formats`.
 - `formats`, `sessions`, `pricing` (salvo `rates_file.py`, que lee el archivo), `recording/secrets.py` y `recording/content.py` son lógica pura: no importan aiohttp ni sqlite3.
-- Sistemas externos: el proveedor (`https://api.anthropic.com`, desde `proxy/app.py`) y el archivo SQLite (desde `storage/database.py`).
+- Sistemas externos: los proveedores (`https://api.anthropic.com`, `https://api.openai.com` y `https://chatgpt.com`, desde `proxy/`) y el archivo SQLite (desde `storage/database.py`).
 
 ## Convenciones
 - Un fallo de registro nunca llega al agente: se anota en `recording_gaps` con su motivo (`storage_error`, `interpretation_error`, `queue_full`, `grouping_error`).
@@ -110,3 +112,9 @@ La API de lectura (`/api/v1`) sirve esos datos a la TUI (`tui/`, en TypeScript c
 - **A44. Una sesión se lee por páginas numeradas por el orden de sus consultas.** Las nuevas se añaden al final, así que las páginas anteriores no cambian. La TUI pide más al acercarse al final, y todas si está siguiéndolo; las ya cargadas se conservan al dejar de seguirlo.
 - **A45. El contenido de una llamada se pide al abrir su pestaña y se guarda por llamada y parte.** Una respuesta que llega tarde no puede aparecer en otra pestaña.
 - **A46. El coste de cada categoría se calcula en la TUI con la tarifa guardada, en picodólares enteros.** El total es el de la API, y coincide con la suma.
+- **A47. Cada `response.create` de un WebSocket es una llamada.** Va desde ese mensaje hasta el que cierra su respuesta. Los eventos se asignan por el identificador de la respuesta y, si no lo traen, por `stream_id` y orden de llegada. Los mensajes se anotan, se reenvían y solo después se interpretan. La conexión solo se registra si el proveedor la rechaza.
+- **A48. El gateway conecta con el proveedor antes de aceptar el WebSocket del agente.** Así el agente recibe el rechazo tal cual, con su estado y su cuerpo, y puede pasar a HTTP. aiohttp descarta ese cuerpo; se lee desde un `TraceConfig`.
+- **A49. El contexto incremental se reconstruye al leer, no se guarda.** `calls.response_id` y `calls.previous_response_id` enlazan las llamadas. Guardar el contexto entero multiplicaría los datos. También se reconstruye para agrupar.
+- **A50. Un stream se reconoce por su texto aunque falte `Content-Type`.** El de ChatGPT no lo envía en el modo HTTP. Un evento de Responses sin `type` se ignora, sin perder el resto de la llamada.
+- **A51. En OpenAI Responses el total de entrada incluye la caché.** Se guarda la entrada menos lo leído y lo escrito. Si la resta es negativa, las categorías quedan desconocidas. El detalle por duración se ignora si falta el total escrito, para que las categorías sumen siempre el total informado. La escritura de 30 min ocupa la columna de 5 min y la de 12 h la de 1 h: son la corta y la larga de cada proveedor.
+- **A52. `openai_base_url` se escribe como primera línea de `config.toml`.** Ahí siempre es una clave de primer nivel, y quitarla devuelve el archivo idéntico. tomlkit valida y cambia una clave que ya existía.

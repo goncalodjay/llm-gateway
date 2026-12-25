@@ -9,7 +9,10 @@ from typing import Any
 from llm_gateway.formats.searchable import readable_text
 from llm_gateway.recording.content import Shape, decode_blob
 
-SEARCHABLE_KEYS = {"request": ("system", "messages"), "response": ("content", "error")}
+SEARCHABLE_KEYS = {
+    "request": ("system", "messages", "instructions", "input"),
+    "response": ("content", "output", "error"),
+}
 TOKENIZER = "unicode61 remove_diacritics 2"
 EXCERPT_WORDS = 24
 EXCERPT_CHARACTERS = 300

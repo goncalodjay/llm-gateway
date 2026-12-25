@@ -1,18 +1,25 @@
 import json
 from collections import defaultdict
 from collections.abc import Mapping
-from dataclasses import fields
+from dataclasses import dataclass, fields
 from datetime import UTC, datetime
 from typing import Any
 
-from llm_gateway.formats.anthropic import content_parts
+from llm_gateway.context import Context, read_context
 from llm_gateway.formats.breakdown import PART_NAMES, Parts, Tokens
+from llm_gateway.formats.protocols import protocol_of
 from llm_gateway.pricing.cost import as_usd
 from llm_gateway.sessions.context import context_of
 from llm_gateway.sessions.totals import Totals, totals_of
 from llm_gateway.storage.database import Database
 
 TIMES = ("first_byte_ms", "first_token_ms", "duration_ms")
+
+
+@dataclass(frozen=True)
+class CallContent:
+    parts: Parts
+    context: Context
 
 
 def session_view(
@@ -106,7 +113,9 @@ def turn_place(database: Database, turn: Mapping[str, Any]) -> dict[str, Any]:
     return {"session_id": turn["session_id"], "order": siblings.index(turn["id"]) + 1}
 
 
-def call_view(database: Database, call: dict[str, Any], parts: Parts | None) -> dict[str, Any]:
+def call_view(
+    database: Database, call: dict[str, Any], content: CallContent | None
+) -> dict[str, Any]:
     tokens = {field.name: call[field.name] for field in fields(Tokens)}
     return {
         "type": "call",
@@ -134,14 +143,21 @@ def call_view(database: Database, call: dict[str, Any], parts: Parts | None) -> 
             "applied_rate": json.loads(call["applied_rate"] or "null"),
         },
         "tool_uses": database.read_tool_uses(call["id"]),
-        "part_bytes": parts and {name: _size(parts.get(name)) for name in PART_NAMES},
+        "part_bytes": content and {name: _size(content.parts.get(name)) for name in PART_NAMES},
+        "context": content
+        and {
+            "previous_call_id": content.context.previous_call_id,
+            "inherited_messages": content.context.inherited_messages,
+            "complete": content.context.is_complete,
+        },
     }
 
 
-def parts_of(database: Database, call_id: str) -> Parts:
-    return content_parts(
-        database.read_body(call_id, "request"), database.read_body(call_id, "response")
-    )
+def content_of(database: Database, call: Mapping[str, Any]) -> CallContent:
+    context = read_context(database, call["id"])
+    response = database.read_body(call["id"], "response")
+    parts = protocol_of(call["agent"]).content_parts(context.request, response)
+    return CallContent(parts, context)
 
 
 def totals_view(totals: Totals) -> dict[str, Any]:

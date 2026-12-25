@@ -49,7 +49,7 @@ export class Gateway {
     await mkdir(join(home, "config/llm-gateway"), { recursive: true })
     await writeFile(
       gateway.configFile,
-      `port = ${gateway.port}\n${settings}\n[agents.claude]\nupstream = "${provider.url.origin}"\n`,
+      `port = ${gateway.port}\n${settings}\n${upstreams(provider.url.origin)}`,
     )
     return gateway
   }
@@ -91,6 +91,16 @@ export class Gateway {
     await answer.text()
   }
 
+  async callCodex(request: Record<string, unknown>, response: Record<string, unknown>): Promise<void> {
+    this.answer = () => Response.json(response)
+    const answer = await fetch(`${this.url}/codex/responses`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "session-id": "live", "thread-id": "live" },
+      body: JSON.stringify({ model: "gpt-6-sol", ...request }),
+    })
+    await answer.text()
+  }
+
   async [Symbol.asyncDispose](): Promise<void> {
     await this.stop()
     await this.provider.stop(true)
@@ -112,6 +122,10 @@ export class Gateway {
       },
     })
   }
+}
+
+function upstreams(url: string): string {
+  return ["claude", "codex"].map((agent) => `[agents.${agent}]\nupstream = "${url}"\n`).join("")
 }
 
 function freePort(): number {

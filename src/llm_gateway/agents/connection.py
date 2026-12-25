@@ -1,6 +1,5 @@
 import contextlib
 import hashlib
-import json
 import os
 import stat
 from dataclasses import dataclass, replace
@@ -8,8 +7,8 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from llm_gateway.agents.claude_code import ADAPTERS, ClaudeCode
-from llm_gateway.agents.json_text import UnexpectedShape
+from llm_gateway.agents.adapter import Adapter, InvalidSettings
+from llm_gateway.agents.adapters import ADAPTERS
 from llm_gateway.agents.registry import Connection, Connections, DamagedRegistry, Registry
 from llm_gateway.config import Config, Paths, valid_upstream
 from llm_gateway.files import PRIVATE, replace_file
@@ -56,6 +55,8 @@ class AgentConnections:
         address = self._address(agent)
         current = _current(adapter, file, text)
         value = _address_in(adapter, file, current)
+        if text is not None and (refusal := adapter.refusal(text)) is not None:
+            raise CannotChange(f"{file}: {refusal}")
 
         if known is not None and value == address and address in known.written:
             return None
@@ -212,7 +213,8 @@ class AgentConnections:
     def _keep_copy(self, connection: Connection, text: str) -> None:
         self._paths.backups.mkdir(mode=0o700, exist_ok=True)
         place = hashlib.sha256(connection.file.encode()).hexdigest()[:12]
-        replace_file(self._paths.backups / f"{connection.agent}-{place}.json", text.encode())
+        name = f"{connection.agent}-{place}{Path(connection.file).suffix}"
+        replace_file(self._paths.backups / name, text.encode())
 
 
 def _restore(connection: Connection) -> Ending:
@@ -235,7 +237,7 @@ def _restore(connection: Connection) -> Ending:
     return "restored"
 
 
-def _real_file(adapter: ClaudeCode, profile: Path) -> Path:
+def _real_file(adapter: Adapter, profile: Path) -> Path:
     return Path(os.path.realpath(adapter.file_of(profile)))
 
 
@@ -248,16 +250,14 @@ def _read(file: Path) -> str | None:
         raise CannotChange(f"{file} no es un archivo de texto UTF-8") from None
 
 
-def _current(adapter: ClaudeCode, file: Path, text: str | None) -> str | None:
+def _current(adapter: Adapter, file: Path, text: str | None) -> str | None:
     try:
         return None if text is None else adapter.read(text)
-    except json.JSONDecodeError as error:
-        raise CannotChange(f"{file} no es un JSON válido (línea {error.lineno})") from None
-    except (UnexpectedShape, RecursionError, ValueError):
-        raise CannotChange(f"{file} no tiene la forma esperada") from None
+    except InvalidSettings as error:
+        raise CannotChange(f"{file} {error}") from None
 
 
-def _address_in(adapter: ClaudeCode, file: Path, literal: str | None) -> str | None:
+def _address_in(adapter: Adapter, file: Path, literal: str | None) -> str | None:
     address = adapter.address(literal)
     if address is None or isinstance(address, str):
         return address

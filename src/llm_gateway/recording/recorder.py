@@ -6,13 +6,18 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
-from llm_gateway.formats.anthropic import read_conversation
+from llm_gateway.context import read_context
 from llm_gateway.formats.breakdown import Breakdown
+from llm_gateway.formats.protocols import protocol_of
 from llm_gateway.pricing.cost import Cost, cost_of
 from llm_gateway.pricing.rates_file import RatesFile
 from llm_gateway.recording.call import Call, Gap, Headers, UnredactedExchange
 from llm_gateway.recording.content import StoredBody
-from llm_gateway.recording.interpret import break_down_saved, complete_call, outcome_of
+from llm_gateway.recording.interpret import (
+    break_down_saved,
+    complete_call,
+    outcome_of,
+)
 from llm_gateway.recording.secrets import redact_headers
 from llm_gateway.sessions.context import context_of
 from llm_gateway.storage.database import Database
@@ -134,7 +139,7 @@ class Recorder:
         pending = database.calls_without_group(PREVIOUS_CALLS_BATCH)
         for call_id, agent, headers in pending:
             self._group(
-                database, call_id, agent, headers, lambda: database.read_body(call_id, "request")
+                database, call_id, agent, headers, lambda: read_context(database, call_id).request
             )
         if pending:
             self._announce("call.finished", pending[-1][0])
@@ -166,7 +171,7 @@ class Recorder:
     ) -> None:
         try:
             names = {name.lower(): value for name, value in headers}
-            context = context_of(agent, names, read_conversation(read_request()))
+            context = context_of(agent, names, protocol_of(agent).read_conversation(read_request()))
             database.save_group(call_id, context)
         except sqlite3.OperationalError:
             raise
@@ -228,7 +233,14 @@ class Recorder:
 
         def group() -> None:
             database = self._open_database()
-            self._group(database, call.id, call.agent, call.request_headers, lambda: request)
+            continues_another = call.link.previous_response_id is not None
+            self._group(
+                database,
+                call.id,
+                call.agent,
+                call.request_headers,
+                lambda: read_context(database, call.id).request if continues_another else request,
+            )
 
         if not self._attempt(group):
             self._previous_calls_pending = True

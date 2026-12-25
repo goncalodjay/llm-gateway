@@ -24,9 +24,9 @@ from llm_gateway.storage.reading import Interval, ReadingDatabase, Usage
 from llm_gateway.storage.search import BEFORE_ANY_MATCH, EXCERPT_CHARACTERS, Position
 from llm_gateway.views import (
     call_view,
+    content_of,
     cost_view,
     date_view,
-    parts_of,
     session_summary,
     session_view,
     totals_view,
@@ -112,10 +112,10 @@ def turn(database: ReadingDatabase, path: Path) -> Any:
 def call(database: ReadingDatabase, path: Path) -> Any:
     found = _only_match(database, "calls", path["id"])
     try:
-        parts = parts_of(database, found["id"])
+        content = content_of(database, found)
     except DamagedContent:
-        parts = None
-    return call_view(database, found, parts)
+        content = None
+    return call_view(database, found, content)
 
 
 def part(database: ReadingDatabase, path: Path) -> Any:
@@ -123,7 +123,7 @@ def part(database: ReadingDatabase, path: Path) -> Any:
     if name not in PART_NAMES:
         raise not_found(f"No existe la parte {name}; las partes son {', '.join(PART_NAMES)}")
     found = _only_match(database, "calls", path["id"])
-    return {"id": found["id"], "part": name, "content": parts_of(database, found["id"]).get(name)}
+    return {"id": found["id"], "part": name, "content": content_of(database, found).parts.get(name)}
 
 
 def search(database: ReadingDatabase, query: Query) -> Any:

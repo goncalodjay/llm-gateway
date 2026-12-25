@@ -13,9 +13,15 @@ WITHOUT_READABLE_TEXT = frozenset(
         "media_type",
         "encrypted_content",
         "encrypted_index",
+        "call_id",
+        "status",
+        "phase",
+        "metadata",
+        "internal_chat_message_metadata_passthrough",
     }
 )
 WRITTEN_BY_THE_MODEL = "input"
+TOOL_DEFINITIONS = "additional_tools"
 
 
 def readable_text(content: Any) -> str:
@@ -29,7 +35,7 @@ def _texts(value: Any, ignored: frozenset[str]) -> Iterator[str]:
     elif isinstance(value, list):
         for item in value:
             yield from _texts(item, ignored)
-    elif isinstance(value, dict):
+    elif isinstance(value, dict) and value.get("type") != TOOL_DEFINITIONS:
         for name, item in value.items():
             if name not in ignored:
                 yield from _texts(item, frozenset() if name == WRITTEN_BY_THE_MODEL else ignored)
