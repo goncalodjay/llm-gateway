@@ -40,6 +40,13 @@ def read_limit(query: Query) -> int:
     return limit
 
 
+def read_turn_page(query: Query) -> tuple[int, int | None]:
+    text = query.get("after", "0")
+    if not (text.isascii() and text.isdigit() and len(text) <= 9):
+        raise invalid_parameter("after", "debe ser el número de una consulta, o 0")
+    return int(text), read_limit(query) if "limit" in query else None
+
+
 def read_search(query: Query) -> str:
     text = query.get("q", "").encode("utf-8", "replace").decode()
     if not text.strip() or len(text) > LONGEST_SEARCH:

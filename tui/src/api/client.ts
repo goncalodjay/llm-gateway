@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises"
-import { neutralized } from "../text"
+import { neutralized, neutralizedLines } from "../text"
 import { holderOf } from "./listener"
+import type { PartName } from "./types"
 
 const ANSWER_MS = 10_000
 
@@ -20,13 +21,32 @@ export class GatewayClient {
     private readonly user = process.getuid?.(),
   ) {}
 
-  async get<T>(path: string): Promise<T> {
+  get<T>(path: string): Promise<T> {
+    return this.read(path, (_, value) => (typeof value === "string" ? neutralized(value) : value))
+  }
+
+  async part(callId: string, name: PartName): Promise<unknown> {
+    const { content } = await this.read<{ content: unknown }>(
+      `/calls/${callId}/parts/${name}`,
+      (_, value) => {
+        if (typeof value === "string") return neutralizedLines(value)
+        if (value === null || typeof value !== "object" || Array.isArray(value)) return value
+        return Object.fromEntries(
+          Object.entries(value).map(([name, each]) => [neutralized(name), each]),
+        )
+      },
+    )
+    return content
+  }
+
+  private async read<T>(
+    path: string,
+    clean: (name: string, value: unknown) => unknown,
+  ): Promise<T> {
     const signal = AbortSignal.timeout(ANSWER_MS)
     const response = await this.request(path, signal)
     try {
-      return JSON.parse(await response.text(), (_, value) =>
-        typeof value === "string" ? neutralized(value) : value,
-      )
+      return JSON.parse(await response.text(), clean)
     } catch {
       throw signal.aborted ? noAnswer() : this.unexpectedAnswer()
     }

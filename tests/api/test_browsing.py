@@ -5,6 +5,7 @@ import time
 import pytest
 
 from llm_gateway.api.events import MOST_WAITING_EVENTS, EventHub
+from llm_gateway.recording.call import Call
 from tests.support.api import USD, Api, noon, opened, save_call
 from tests.support.conversation import TOOLS, Talk, answer_as_asked, used_tool, user
 from tests.support.messages import READ, a_message, answers_whole
@@ -47,6 +48,39 @@ async def test_from_a_session_down_to_the_content_of_a_call(provider, gateway, a
     assert part == {"id": call["id"], "part": "messages", "content": messages}
     assert (await api.get(f"/calls/{call['id']}/parts/tools"))["content"] == TOOLS
     assert (await api.get(f"/calls/{call['id']}/parts/thinking"))["content"] is None
+
+
+async def test_a_session_is_served_by_pages_with_its_calls_in_progress(stopped, api):
+    await stopped.start()
+    with opened(stopped) as database:
+        for number in range(5):
+            save_call(database, noon(1) + number, USD, session="a")
+        save_call(database, noon(1), USD, session="b")
+        running = {}
+        for name in "ab":
+            headers = [("X-Claude-Code-Session-Id", name), ("x-claude-code-agent-id", "explora")]
+            call = Call("claude", "inference", "POST", "/v1/messages", headers)
+            database.save_started(call)
+            running[name] = call.id
+    sessions = {
+        row["reported_id"]: row["id"] for row in stopped.query("SELECT id, reported_id FROM sessions")
+    }
+
+    seen = []
+    for after in (0, 2, 4, 6):
+        page = await api.get(f"/sessions/{sessions['a']}", after=str(after), limit="2")
+        assert (page["turn_count"], page["cost"]["usd"]) == (5, "5")
+        ((call_id, subagent),) = [(call["id"], call["subagent_id"]) for call in page["in_progress"]]
+        assert (call_id, subagent) == (running["a"], "explora")
+        seen += [turn["order"] for turn in page["turns"]]
+    assert seen == [1, 2, 3, 4, 5]
+    whole = await api.get(f"/sessions/{sessions['a']}")
+    assert [turn["order"] for turn in whole["turns"]] == seen
+    assert (await api.answer(f"/sessions/{sessions['a']}", after="-1"))[0] == 400
+
+    third = whole["turns"][2]["id"]
+    ((found,), _) = (await api.get("/search", q=third)).values()
+    assert (found["type"], found["session_id"], found["order"]) == ("turn", sessions["a"], 3)
 
 
 async def test_a_call_is_announced_at_once_and_can_already_be_read(provider, gateway, agent):

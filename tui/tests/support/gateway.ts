@@ -4,6 +4,12 @@ import { join, resolve } from "node:path"
 
 const REPOSITORY = resolve(import.meta.dir, "../../..")
 
+export interface ClaudeCall {
+  session?: string
+  answer?: () => Response | Promise<Response>
+  request?: Record<string, unknown>
+}
+
 export interface SeededCall {
   usd?: string
   days_ago?: number
@@ -20,6 +26,7 @@ export class Gateway {
   readonly configFile: string
   readonly url: string
   private process: Bun.Subprocess | undefined
+  private answer: () => Response | Promise<Response> = () => answerAsClaude()
 
   private constructor(
     private readonly home: string,
@@ -32,9 +39,13 @@ export class Gateway {
   }
 
   static async create(settings = ""): Promise<Gateway> {
-    const provider = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: answerAsClaude })
+    const provider = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => gateway.answer(),
+    })
     const home = await mkdtemp(join(tmpdir(), "llm-gateway-tui-"))
-    const gateway = new Gateway(home, freePort(), provider)
+    const gateway: Gateway = new Gateway(home, freePort(), provider)
     await mkdir(join(home, "config/llm-gateway"), { recursive: true })
     await writeFile(
       gateway.configFile,
@@ -66,16 +77,17 @@ export class Gateway {
     this.process = undefined
   }
 
-  async callClaude(): Promise<void> {
+  async callClaude(call: ClaudeCall = {}): Promise<void> {
+    this.answer = call.answer ?? (() => answerAsClaude())
     const answer = await fetch(`${this.url}/claude/v1/messages`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-claude-code-session-id": "live" },
+      headers: { "content-type": "application/json", "x-claude-code-session-id": call.session ?? "live" },
       body: JSON.stringify({
         model: "claude-opus-5-6",
         messages: [{ role: "user", content: "Hola" }],
+        ...call.request,
       }),
     })
-    if (!answer.ok) throw new Error(`the call failed with ${answer.status}`)
     await answer.text()
   }
 
@@ -109,7 +121,7 @@ function freePort(): number {
   return port!
 }
 
-function answerAsClaude(): Response {
+export function answerAsClaude(changes: Record<string, unknown> = {}): Response {
   return Response.json({
     id: "msg_1",
     type: "message",
@@ -118,5 +130,6 @@ function answerAsClaude(): Response {
     content: [{ type: "text", text: "Hola" }],
     stop_reason: "end_turn",
     usage: { input_tokens: 100_000, output_tokens: 100_000 },
+    ...changes,
   })
 }

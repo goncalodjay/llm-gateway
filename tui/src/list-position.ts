@@ -6,6 +6,28 @@ export interface ListPosition {
 
 export const AT_THE_TOP: ListPosition = { key: null, index: 0, row: 0 }
 
+export function listStep(key: { name: string; ctrl: boolean }, size: number): number {
+  if (key.ctrl) return 0
+  switch (key.name) {
+    case "down":
+    case "j":
+      return 1
+    case "up":
+    case "k":
+      return -1
+    case "pagedown":
+      return Math.max(1, size)
+    case "pageup":
+      return -Math.max(1, size)
+    case "home":
+      return -Infinity
+    case "end":
+      return Infinity
+    default:
+      return 0
+  }
+}
+
 export function anchored(keys: string[], position: ListPosition): ListPosition {
   return position.key === null && keys[0] !== undefined ? { ...position, key: keys[0] } : position
 }

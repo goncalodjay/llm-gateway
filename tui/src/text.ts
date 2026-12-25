@@ -1,10 +1,23 @@
 const UNSAFE = /[\p{Cc}\p{Bidi_Control}\u2028\u2029]/gu
 const graphemes = new Intl.Segmenter("es", { granularity: "grapheme" })
 
+function escaped(character: string): string {
+  return `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`
+}
+
 export function neutralized(text: string): string {
   return text
     .toWellFormed()
-    .replace(UNSAFE, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`)
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(UNSAFE, escaped)
+}
+
+export function neutralizedLines(text: string): string {
+  return text
+    .toWellFormed()
+    .replaceAll("\r\n", "\n")
+    .replaceAll("\t", "    ")
+    .replace(UNSAFE, (character) => (character === "\n" ? character : escaped(character)))
 }
 
 export function widthOf(text: string): number {

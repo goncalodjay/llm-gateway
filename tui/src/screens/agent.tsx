@@ -1,11 +1,11 @@
 import { useKeyboard } from "@opentui/react"
 import type { AgentDetail } from "../api/types"
 import { costChart } from "../chart"
-import { cost, count, duration, moment } from "../format"
-import { firstVisible, type ListPosition, moved, selectedIndex } from "../list-position"
+import { cost, count, duration, moment, shortProject } from "../format"
+import { firstVisible, type ListPosition, listStep, moved, selectedIndex } from "../list-position"
 import { fitted, table } from "../text"
-import { COLORS, FRAME_LINES, Line, Selectable } from "./parts"
-import { arrowStep, Totals, usageCells } from "./summary"
+import { COLORS, FRAME_LINES, Line, Selectable, useAnchored } from "./parts"
+import { Totals, usageCells } from "./summary"
 
 const TALL_TERMINAL = 34
 const FIXED_LINES = 8
@@ -17,9 +17,12 @@ export interface AgentScreenProps {
   height: number
   position: ListPosition
   onMove: (position: ListPosition) => void
+  onOpen: (session: string) => void
+  onCopy: (id: string, name: string) => void
 }
 
-export function AgentScreen({ detail, width, height, position, onMove }: AgentScreenProps) {
+export function AgentScreen(props: AgentScreenProps) {
+  const { detail, width, height, position, onMove, onOpen, onCopy } = props
   const barLines = height >= TALL_TERMINAL ? 8 : 4
   const room = height - FRAME_LINES - FIXED_LINES - barLines
   const mostModels = Math.max(FEWEST_MODELS, Math.floor(room / 3))
@@ -31,9 +34,14 @@ export function AgentScreen({ detail, width, height, position, onMove }: AgentSc
   const ids = detail.sessions.map((session) => session.id)
   const selected = selectedIndex(ids, position)
   const first = firstVisible(ids, position, visibleSessions)
+  useAnchored(ids, position, onMove)
   useKeyboard((key) => {
-    const step = arrowStep(key)
+    const step = listStep(key, visibleSessions)
     if (step) onMove(moved(ids, position, visibleSessions, step))
+    const session = ids[selected]
+    if (session === undefined || key.ctrl) return
+    if (key.name === "return") onOpen(session)
+    if (key.name === "y") onCopy(session, "la sesión")
   })
 
   const chart = costChart(detail.days, width, barLines)
@@ -48,7 +56,7 @@ export function AgentScreen({ detail, width, height, position, onMove }: AgentSc
     [
       ["Sesiones recientes", "Inicio", "Consultas", "Coste"],
       ...detail.sessions.map((session) => [
-        session.project?.split("/").slice(-2).join("/") ?? "sin proyecto",
+        shortProject(session.project),
         moment(session.started_at),
         count(session.turn_count),
         cost(session.cost),

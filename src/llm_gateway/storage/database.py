@@ -380,6 +380,14 @@ class Database:
             f"SELECT * FROM calls WHERE {owner}_id = ? ORDER BY started_at, id", (owner_id,)
         )
 
+    def calls_in_progress(self, agent: str) -> list[dict[str, Any]]:
+        return self._rows(
+            "SELECT id, started_at, request_headers FROM calls INDEXED BY calls_usage"
+            " WHERE kind = 'inference' AND outcome = 'in_progress' AND agent = ?"
+            " ORDER BY started_at, id",
+            (agent,),
+        )
+
     def turns_of(self, session_id: str) -> list[dict[str, Any]]:
         return self._rows(
             "SELECT * FROM turns WHERE session_id = ? ORDER BY started_at, position, text_hash",

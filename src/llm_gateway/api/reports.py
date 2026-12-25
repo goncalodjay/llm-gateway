@@ -11,6 +11,7 @@ from llm_gateway.api.parameters import (
     read_limit,
     read_period,
     read_search,
+    read_turn_page,
     write_cursor,
 )
 from llm_gateway.config import AGENTS
@@ -29,6 +30,7 @@ from llm_gateway.views import (
     session_summary,
     session_view,
     totals_view,
+    turn_place,
     turn_view,
 )
 
@@ -97,8 +99,10 @@ def sessions(database: ReadingDatabase, query: Query) -> Any:
     return {"sessions": page, "next_cursor": next_cursor}
 
 
-def session(database: ReadingDatabase, path: Path) -> Any:
-    return session_view(database, _only_match(database, "sessions", path["id"]))
+def session(database: ReadingDatabase, path: Path, query: Query) -> Any:
+    after, limit = read_turn_page(query)
+    found = _only_match(database, "sessions", path["id"])
+    return session_view(database, found, after=after, limit=limit)
 
 
 def turn(database: ReadingDatabase, path: Path) -> Any:
@@ -175,15 +179,16 @@ def _matches_by_hash(
             owner = row["agent"] if "agent" in row else database.agent_of_turn(row["id"])
             if agent in (None, owner):
                 excerpt = row.get("user_text")
-                results.append(
-                    {
-                        "type": name,
-                        "id": row["id"],
-                        "agent": owner,
-                        "started_at": date_view(row["started_at"]),
-                        "excerpt": excerpt and excerpt[:EXCERPT_CHARACTERS],
-                    }
-                )
+                result = {
+                    "type": name,
+                    "id": row["id"],
+                    "agent": owner,
+                    "started_at": date_view(row["started_at"]),
+                    "excerpt": excerpt and excerpt[:EXCERPT_CHARACTERS],
+                }
+                if table == "turns":
+                    result |= turn_place(database, row)
+                results.append(result)
     return results
 
 
