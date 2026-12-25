@@ -113,6 +113,7 @@ async def test_simultaneous_responses_are_told_apart(gateway, provider, agent):
             created("ra", stream_id="a"),
             created("rb", stream_id="b"),
             {"type": "response.nuevo", "raro": [1]},
+            {"sin": "tipo", "stream_id": "b"},
             started_message(stream_id="b"),
             delta("de b", stream_id="b"),
             completed("rb", "de b", usage=usage_of(20, 2), stream_id="b"),

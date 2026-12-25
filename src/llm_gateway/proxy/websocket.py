@@ -31,7 +31,8 @@ class _Closing:
 
 
 def is_websocket(request: web.Request) -> bool:
-    return request.headers.get("Upgrade", "").strip().lower() == "websocket"
+    upgrade = request.headers.get("Upgrade", "").strip().lower()
+    return request.method == "GET" and upgrade == "websocket"
 
 
 def new_handshake_session(

@@ -40,6 +40,8 @@ class Codex:
 
     def read(self, text: str) -> str | None:
         item = _parse(text).get(KEY)
+        if isinstance(item, dict):
+            raise InvalidSettings(f"define {KEY} como una tabla y debe ser un texto")
         return None if item is None else item.as_string()
 
     def has_section(self, text: str) -> bool:

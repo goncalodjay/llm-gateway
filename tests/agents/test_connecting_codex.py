@@ -49,6 +49,7 @@ async def test_without_a_file_it_is_created_and_what_cannot_be_connected_is_not_
     for content, explanation in (
         ('model = "x"\nmodel = \n', "no es un TOML válido"),
         ('model_provider = "ollama"\n', "model_provider"),
+        ('[openai_base_url]\na = 1\n', "openai_base_url"),
     ):
         file.write_text(content)
         assert explanation in await run(gateway, "connect", "codex", "--yes", code=1)

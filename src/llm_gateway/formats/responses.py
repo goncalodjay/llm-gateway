@@ -63,7 +63,8 @@ def has_content(stream: str) -> bool:
 
 
 def _events(stream: str) -> list[dict[str, Any]]:
-    return [json.loads(data) for data in complete_event_data(stream) if data != "[DONE]"]
+    events = (json.loads(data) for data in complete_event_data(stream) if data != "[DONE]")
+    return [event for event in events if isinstance(type_of(event), str)]
 
 
 def _carries_content(event: dict[str, Any]) -> bool:
@@ -104,8 +105,10 @@ def _tokens(usage: dict[str, Any]) -> Tokens:
     reported_total = count_in(usage, "input_tokens")
     read = count_in(details, "cached_tokens")
     all_written = count_in(details, "cache_write_tokens")
-    long_lived = count_in(written, "ttl_12h_tokens")
-    short_lived = None if all_written is None else all_written - (long_lived or 0)
+    long_lived = short_lived = None
+    if all_written is not None:
+        long_lived = count_in(written, "ttl_12h_tokens")
+        short_lived = all_written - (long_lived or 0)
     uncached = None
     if reported_total is not None:
         uncached = reported_total - (read or 0) - (all_written or 0)
