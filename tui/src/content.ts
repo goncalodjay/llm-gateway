@@ -1,3 +1,5 @@
+import type { CallContext } from "./api/types"
+import { asMessage } from "./responses-items"
 import { neutralized } from "./text"
 
 export type Tone = "user" | "model" | "tool" | "result" | "note"
@@ -8,27 +10,47 @@ export interface Section {
   text: string
 }
 
+const MISSING_CONTEXT: Section = {
+  title: "⚠ Contexto incompleto",
+  tone: "note",
+  text: "La llamada continúa otra que no se registró o cuyo contenido ya no está guardado",
+}
+const INHERITED: Section = { title: "── De llamadas anteriores ──", tone: "note", text: "" }
+const NEW: Section = { title: "── Nuevo en esta llamada ──", tone: "note", text: "" }
+
 type Fields = Record<string, unknown>
 
 export function systemSections(content: unknown): Section[] {
   return textBlocks(content).map((text) => ({ tone: "result", text }))
 }
 
-export function messageSections(content: unknown): Section[] {
+export function messageSections(content: unknown, context?: CallContext | null): Section[] {
   if (!Array.isArray(content)) return [{ tone: "note", text: readable(content) }]
   const toolNames = new Map<unknown, string>()
-  return content.flatMap((message, index) => {
-    const { role, content: body } = fields(message)
+  const inherited = context?.inherited_messages ?? 0
+  const sections = content.map((message, index) => {
+    const { role, content: body } = asMessage(message)
     return blocksOf(body).map((block) => {
       const { title, ...section } = blockSection(block, role, toolNames)
       return { ...section, title: `${index + 1} · ${title}` }
     })
   })
+  return [
+    ...(context?.complete === false ? [MISSING_CONTEXT] : []),
+    ...(inherited > 0 ? [INHERITED] : []),
+    ...sections.slice(0, inherited).flat(),
+    ...(inherited > 0 ? [NEW] : []),
+    ...sections.slice(inherited).flat(),
+  ]
 }
 
 export function responseSections(content: unknown): Section[] {
   if (typeof content === "string") return [{ tone: "model", text: content }]
-  const { content: body, error } = fields(content)
+  const { content: written, output, error: reported } = fields(content)
+  const error = reported ?? undefined
+  const body = Array.isArray(output)
+    ? output.flatMap((item) => blocksOf(asMessage(item).content))
+    : written
   const blocks = blocksOf(body ?? []).map((block) => blockSection(block, "assistant", new Map()))
   if (error === undefined && body === undefined) return [{ tone: "note", text: readable(content) }]
   const failure: Section = { title: "Error del proveedor", tone: "note", text: readable(error) }
@@ -46,9 +68,11 @@ export function thinkingSections(content: unknown): Section[] {
 }
 
 export function toolSections(tool: unknown): Section[] {
-  const { name, description, input_schema: schema, ...others } = fields(tool)
+  const { name, description, input_schema: schema = fields(tool).parameters, ...rest } =
+    fields(tool)
+  const { parameters: _, ...others } = rest
   return [
-    { title: named(name), tone: "tool", text: readable(description ?? "") },
+    { title: named(name ?? others.type), tone: "tool", text: readable(description ?? "") },
     ...(schema === undefined
       ? []
       : [{ title: "Esquema", tone: "result" as const, text: asJson(schema) }]),
@@ -59,7 +83,7 @@ export function toolSections(tool: unknown): Section[] {
 }
 
 export function toolName(tool: unknown): string {
-  return neutralized(named(fields(tool).name))
+  return neutralized(named(fields(tool).name ?? fields(tool).type))
 }
 
 function blockSection(

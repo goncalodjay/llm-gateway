@@ -2,7 +2,14 @@ import json
 import os
 from pathlib import Path
 
-from llm_gateway.agents.json_text import has_section, put_member, read_member, remove_member
+from llm_gateway.agents.adapter import InvalidSettings
+from llm_gateway.agents.json_text import (
+    UnexpectedShape,
+    has_section,
+    put_member,
+    read_member,
+    remove_member,
+)
 
 SECTION = "env"
 KEY = "ANTHROPIC_BASE_URL"
@@ -26,8 +33,16 @@ class ClaudeCode:
     def file_of(self, profile: Path) -> Path:
         return profile / "settings.json"
 
+    def refusal(self, text: str) -> str | None:
+        return None
+
     def read(self, text: str) -> str | None:
-        return read_member(text, SECTION, KEY)
+        try:
+            return read_member(text, SECTION, KEY)
+        except json.JSONDecodeError as error:
+            raise InvalidSettings(f"no es un JSON válido (línea {error.lineno})") from None
+        except (UnexpectedShape, RecursionError, ValueError):
+            raise InvalidSettings("no tiene la forma esperada") from None
 
     def has_section(self, text: str) -> bool:
         return has_section(text, SECTION)
@@ -46,6 +61,3 @@ class ClaudeCode:
 
     def is_empty(self, text: str) -> bool:
         return json.loads(text) == {}
-
-
-ADAPTERS = {ClaudeCode.name: ClaudeCode()}

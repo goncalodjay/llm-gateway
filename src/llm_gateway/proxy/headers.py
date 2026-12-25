@@ -27,6 +27,22 @@ def request_headers(headers: CIMultiDictProxy[str]) -> CIMultiDict[str]:
     return forwarded
 
 
+def handshake_request_headers(headers: CIMultiDictProxy[str]) -> CIMultiDict[str]:
+    return _without_websocket(request_headers(headers))
+
+
+def handshake_response_headers(headers: CIMultiDictProxy[str]) -> CIMultiDict[str]:
+    return _without_websocket(response_headers(headers))
+
+
+def _without_websocket(headers: CIMultiDict[str]) -> CIMultiDict[str]:
+    return CIMultiDict(
+        (name, value)
+        for name, value in headers.items()
+        if not name.lower().startswith("sec-websocket-")
+    )
+
+
 def response_headers(headers: CIMultiDictProxy[str]) -> CIMultiDict[str]:
     return _end_to_end(headers)
 

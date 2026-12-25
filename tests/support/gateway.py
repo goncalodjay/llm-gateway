@@ -16,6 +16,9 @@ import aiohttp
 from llm_gateway.storage.database import Database
 
 
+OWN_PROFILES = ("CLAUDE_CONFIG_DIR", "CODEX_HOME")
+
+
 def free_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -35,6 +38,7 @@ class Gateway:
         self.config_file.parent.mkdir(parents=True, exist_ok=True)
         self.config_file.write_text(
             f'port = {self.port}\n[agents.claude]\nupstream = "{upstream}"\n'
+            f'[agents.codex]\nupstream = "{upstream}"\n'
         )
         self.user_home = home / "user"
         self.user_home.mkdir(exist_ok=True)
@@ -67,7 +71,7 @@ class Gateway:
         return [sys.executable, "-m", "llm_gateway.cli", *arguments]
 
     def environment(self) -> dict[str, str]:
-        inherited = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+        inherited = {k: v for k, v in os.environ.items() if k not in OWN_PROFILES}
         return inherited | {
             "HOME": str(self.user_home),
             "PATH": self.programs,

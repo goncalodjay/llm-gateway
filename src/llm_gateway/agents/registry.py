@@ -6,7 +6,12 @@ from collections.abc import Iterator, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
+from llm_gateway.config import DEFAULT_UPSTREAMS
 from llm_gateway.files import replace_file
+
+OPENAI_API = DEFAULT_UPSTREAMS["codex"]
+CHATGPT = "https://chatgpt.com/backend-api/codex"
+CHATGPT_LOGIN = "chatgpt-account-id"
 
 log = logging.getLogger(__name__)
 
@@ -95,13 +100,16 @@ class Destinations:
         self._seen: tuple[int, int] | None = None
         self._connected: Mapping[str, str] | None = None
 
-    def of(self, agent: str) -> str | None:
+    def of(self, agent: str, headers: Mapping[str, str]) -> str | None:
         if agent not in self._configured:
             return None
         self._refresh()
         if self._connected is None:
             raise UnknownDestination
-        return self._connected.get(agent, self._configured[agent])
+        chosen = self._connected.get(agent, self._configured[agent])
+        if chosen == OPENAI_API and CHATGPT_LOGIN in headers:
+            return CHATGPT
+        return chosen
 
     def _refresh(self) -> None:
         try:

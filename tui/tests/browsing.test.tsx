@@ -299,3 +299,67 @@ test("a long session loads by pages and reaches its last turn", async () => {
   tui.keys.pressKey("HOME")
   await tui.shows(`› ▸ consulta ${firstTurn}`)
 }, 30_000)
+
+test("a Codex call shows its tools, the inherited context and what it added", async () => {
+  await using gateway = await Gateway.create()
+  await gateway.start()
+  const said = (role: string, type: string, text: string) => ({
+    type: "message",
+    role,
+    content: [{ type, text }],
+  })
+  const tools = [{ type: "function", name: "exec", parameters: { type: "object" } }]
+  const response = { status: "completed", error: null, model: "gpt-6-sol", service_tier: "default" }
+  await gateway.callCodex(
+    { tools, instructions: "Eres Codex", input: [said("user", "input_text", "lee la nota")] },
+    {
+      ...response,
+      id: "r1",
+      output: [
+        { type: "function_call", call_id: "c1", name: "exec", arguments: '{"cmd":"cat nota"}' },
+      ],
+    },
+  )
+  await gateway.callCodex(
+    {
+      tools,
+      previous_response_id: "r1",
+      input: [{ type: "function_call_output", call_id: "c1", output: "hola nota" }],
+    },
+    {
+      ...response,
+      id: "r2",
+      output: [said("assistant", "output_text", "La nota saluda")],
+      usage: {
+        input_tokens: 100,
+        input_tokens_details: { cached_tokens: 0, cache_write_tokens: 40 },
+        output_tokens: 5,
+      },
+    },
+  )
+  using tui = await openTui(gateway, { width: 110, height: 36 })
+  await tui.shows("› Codex")
+  tui.keys.pressEnter()
+  await tui.shows("› sin proyecto")
+  tui.keys.pressEnter()
+  await tui.shows("lee la nota", "2 llamadas")
+  tui.keys.pressEnter()
+  await tui.shows("▾ lee la nota", "gpt-6-sol")
+  tui.keys.pressArrow("down")
+  tui.keys.pressArrow("down")
+  tui.keys.pressEnter()
+  const messages = await tui.shows(
+    "De llamadas anteriores",
+    "1 · Usuario",
+    "2 · Petición de herramienta: exec",
+    "cmd: cat nota",
+    "Nuevo en esta llamada",
+    "3 · Resultado de herramienta: exec",
+    "hola nota",
+  )
+  expect(messages.indexOf("Nuevo en esta llamada")).toBeGreaterThan(messages.indexOf("cat nota"))
+  tui.keys.pressKey("4")
+  expect(await tui.shows("La nota saluda")).not.toContain("Error del proveedor")
+  tui.keys.pressKey("6")
+  await tui.shows("Escritos en caché, 30 min")
+}, 20_000)

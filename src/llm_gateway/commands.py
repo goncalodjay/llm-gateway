@@ -6,7 +6,7 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
-from llm_gateway.agents.claude_code import ADAPTERS
+from llm_gateway.agents.adapters import ADAPTERS
 from llm_gateway.agents.connection import AgentConnections, CannotChange, Ending, State
 from llm_gateway.agents.registry import Connection
 from llm_gateway.config import (
@@ -58,7 +58,8 @@ def connect(agent: str, config_dir: Path | None, confirmed: bool) -> int:
     print(f"Nuevo:   {adapter.literal(change.address)}")
     if change.destination is not None:
         print(f"El gateway enviará las llamadas a {change.destination}")
-    print(adapter.warning)
+    if adapter.warning is not None:
+        print(adapter.warning)
     if (refusal := _refusal(confirmed)) is not None:
         return refusal
     connections.connect(change)

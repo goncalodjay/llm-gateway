@@ -130,6 +130,12 @@ export interface AppliedRate {
   picousd_per_web_search: number | null
 }
 
+export interface CallContext {
+  previous_call_id: string | null
+  inherited_messages: number
+  complete: boolean
+}
+
 export interface CallDetail {
   id: string
   turn_id: string | null
@@ -147,6 +153,7 @@ export interface CallDetail {
   }
   tokens: Omit<Tokens, "partial"> & { thinking_tokens: number | null }
   web_search_requests: number | null
+  context: CallContext | null
   cost: Cost & { missing: "no_rate" | "unknown_tokens" | null; applied_rate: AppliedRate | null }
 }
 

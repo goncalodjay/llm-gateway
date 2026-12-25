@@ -1,0 +1,36 @@
+from pathlib import Path
+from typing import Protocol
+
+
+class InvalidSettings(Exception):
+    pass
+
+
+class Adapter(Protocol):
+    name: str
+    title: str
+    setting: str
+    empty_file: str
+    warning: str | None
+
+    def default_profile(self) -> Path: ...
+
+    def profiles(self) -> list[Path]: ...
+
+    def file_of(self, profile: Path) -> Path: ...
+
+    def refusal(self, text: str) -> str | None: ...
+
+    def read(self, text: str) -> str | None: ...
+
+    def has_section(self, text: str) -> bool: ...
+
+    def write(self, text: str, literal: str) -> str: ...
+
+    def remove(self, text: str, *, created_section: bool) -> str: ...
+
+    def literal(self, address: str) -> str: ...
+
+    def address(self, literal: str | None) -> object: ...
+
+    def is_empty(self, text: str) -> bool: ...

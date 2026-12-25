@@ -14,7 +14,10 @@ from llm_gateway.pricing.spend import Subscription
 DEFAULT_PORT = 8377
 AGENTS = ("claude", "codex", "opencode", "hermes", "pi")
 CURRENCY = re.compile("[A-Z]{3}")
-DEFAULT_UPSTREAMS = {"claude": "https://api.anthropic.com"}
+DEFAULT_UPSTREAMS = {
+    "claude": "https://api.anthropic.com",
+    "codex": "https://api.openai.com/v1",
+}
 
 
 class ConfigError(Exception):

@@ -1,35 +1,30 @@
 import hashlib
 import json
-from dataclasses import dataclass
 from typing import Any
 
 from llm_gateway.formats.breakdown import Breakdown, Parts, Tokens, ToolUse
+from llm_gateway.formats.common import (
+    MALFORMED_EVENT_ERRORS,
+    AssembledMessage,
+    ResponseLink,
+    UnknownFormat,
+    as_object,
+    as_text,
+    count_in,
+    type_of,
+)
 from llm_gateway.formats.conversation import Conversation, Message
 from llm_gateway.formats.sse import complete_event_data
 
-LARGEST_STORABLE_COUNT = 2**63 - 1
 REQUEST_PARTS = ("system", "messages", "tools")
 THINKING_BLOCKS = ("thinking", "redacted_thinking")
 PROVIDER_TOOLS = ("web_search_", "web_fetch_", "code_execution_")
 OUTPUT_COUNTS = ("output_tokens", "output_tokens_details")
-MALFORMED_EVENT_ERRORS = (ValueError, KeyError, TypeError, AttributeError)
 CONTENT_DELTAS = {
     "text_delta": "text",
     "thinking_delta": "thinking",
     "input_json_delta": "partial_json",
 }
-
-
-class UnknownFormat(Exception):
-    pass
-
-
-@dataclass
-class AssembledMessage:
-    message: dict[str, Any]
-    finished: bool
-    failed: bool
-    output_confirmed: bool
 
 
 def assemble_stream(stream: str) -> AssembledMessage:
@@ -62,26 +57,28 @@ def _carries_content(event: dict[str, Any]) -> bool:
 
 
 def break_down(request: Any, response: Any, *, output_confirmed: bool) -> Breakdown:
-    requested_model = _text(request.get("model")) if isinstance(request, dict) else None
+    requested_model = as_text(request.get("model")) if isinstance(request, dict) else None
     if response is None or _is_plain_error(response):
         return Breakdown(recognized=True, requested_model=requested_model)
     if not isinstance(response, dict) or not isinstance(response.get("content"), list):
         return Breakdown(recognized=False, requested_model=requested_model)
 
-    usage = {} if "error" in response else _object(response.get("usage"))
+    usage = {} if "error" in response else as_object(response.get("usage"))
     return Breakdown(
         recognized=True,
         requested_model=requested_model,
-        response_model=_text(response.get("model")),
-        stop_reason=_text(response.get("stop_reason")),
+        response_model=as_text(response.get("model")),
+        stop_reason=as_text(response.get("stop_reason")),
         tokens=_tokens(usage, output_confirmed),
-        web_search_requests=_count(_object(usage.get("server_tool_use")), "web_search_requests"),
-        speed=_text(usage.get("speed")),
-        inference_geo=_text(usage.get("inference_geo")),
+        web_search_requests=count_in(
+            as_object(usage.get("server_tool_use")), "web_search_requests"
+        ),
+        speed=as_text(usage.get("speed")),
+        inference_geo=as_text(usage.get("inference_geo")),
         tool_uses=tuple(
-            ToolUse(_text(block.get("name")), _text(block.get("id")))
+            ToolUse(as_text(block.get("name")), as_text(block.get("id")))
             for block in response["content"]
-            if _block_type(block) == "tool_use"
+            if type_of(block) == "tool_use"
         ),
     )
 
@@ -95,13 +92,17 @@ def content_parts(request: Any, response: Any) -> Parts:
         }
     if isinstance(response, dict) and isinstance(response.get("content"), list):
         blocks = response["content"]
-        thinking = [block for block in blocks if _block_type(block) in THINKING_BLOCKS]
+        thinking = [block for block in blocks if type_of(block) in THINKING_BLOCKS]
         parts["response"] = response | {
-            "content": [block for block in blocks if _block_type(block) not in THINKING_BLOCKS]
+            "content": [block for block in blocks if type_of(block) not in THINKING_BLOCKS]
         }
         if thinking:
             parts["thinking"] = [_readable_thinking(block) for block in thinking]
     return parts
+
+
+def link_of(request: Any, response: Any) -> ResponseLink:
+    return ResponseLink()
 
 
 def read_conversation(request: Any) -> Conversation | None:
@@ -123,31 +124,31 @@ def read_conversation(request: Any) -> Conversation | None:
 
 def _has_agent_tools(tools: Any) -> bool:
     return isinstance(tools, list) and any(
-        not (_text(_block_type(tool)) or "").startswith(PROVIDER_TOOLS) for tool in tools
+        not (as_text(type_of(tool)) or "").startswith(PROVIDER_TOOLS) for tool in tools
     )
 
 
 def _message(message: Any) -> Message:
-    fields = _object(message)
+    fields = as_object(message)
     content = fields.get("content")
     blocks = content if isinstance(content, list) else []
     return Message(
-        role=_text(fields.get("role")) or "",
+        role=as_text(fields.get("role")) or "",
         texts=_texts(content),
-        has_tool_result=any(_block_type(block) == "tool_result" for block in blocks),
+        has_tool_result=any(type_of(block) == "tool_result" for block in blocks),
     )
 
 
 def _texts(content: Any) -> tuple[str, ...]:
     if isinstance(content, str):
-        return (_text(content),)
+        return (as_text(content),)
     blocks = content if isinstance(content, list) else []
-    texts = (_text(block.get("text")) for block in blocks if _block_type(block) == "text")
+    texts = (as_text(block.get("text")) for block in blocks if type_of(block) == "text")
     return tuple(text for text in texts if text is not None)
 
 
 def _canonical(message: Any) -> bytes:
-    fields = dict(_object(message))
+    fields = dict(as_object(message))
     content = fields.get("content")
     if isinstance(content, str):
         content = [{"type": "text", "text": content}]
@@ -162,19 +163,19 @@ def _canonical(message: Any) -> bytes:
 
 
 def _tokens(usage: dict[str, Any], output_confirmed: bool) -> Tokens:
-    written = _object(usage.get("cache_creation"))
-    written_5m = _count(written, "ephemeral_5m_input_tokens")
-    written_1h = _count(written, "ephemeral_1h_input_tokens")
+    written = as_object(usage.get("cache_creation"))
+    written_5m = count_in(written, "ephemeral_5m_input_tokens")
+    written_1h = count_in(written, "ephemeral_1h_input_tokens")
     if written_5m is None and written_1h is None:
-        written_5m = _count(usage, "cache_creation_input_tokens")
+        written_5m = count_in(usage, "cache_creation_input_tokens")
     output = usage if output_confirmed else {}
     return Tokens(
-        input_tokens=_count(usage, "input_tokens"),
-        cache_read_tokens=_count(usage, "cache_read_input_tokens"),
+        input_tokens=count_in(usage, "input_tokens"),
+        cache_read_tokens=count_in(usage, "cache_read_input_tokens"),
         cache_write_5m_tokens=written_5m,
         cache_write_1h_tokens=written_1h,
-        output_tokens=_count(output, "output_tokens"),
-        thinking_tokens=_count(_object(output.get("output_tokens_details")), "thinking_tokens"),
+        output_tokens=count_in(output, "output_tokens"),
+        thinking_tokens=count_in(as_object(output.get("output_tokens_details")), "thinking_tokens"),
     )
 
 
@@ -185,23 +186,6 @@ def _readable_thinking(block: dict[str, Any]) -> dict[str, Any]:
 
 def _is_plain_error(response: Any) -> bool:
     return isinstance(response, dict) and "error" in response and "content" not in response
-
-
-def _block_type(block: Any) -> Any:
-    return block.get("type") if isinstance(block, dict) else None
-
-
-def _object(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _count(values: dict[str, Any], name: str) -> int | None:
-    value = values.get(name)
-    return value if type(value) is int and 0 <= value <= LARGEST_STORABLE_COUNT else None
-
-
-def _text(value: Any) -> str | None:
-    return value.encode("utf-8", "replace").decode() if isinstance(value, str) else None
 
 
 class _Assembler:

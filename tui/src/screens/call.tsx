@@ -1,6 +1,6 @@
 import type { ScrollBoxRenderable, TabSelectRenderable } from "@opentui/core"
 import { useKeyboard } from "@opentui/react"
-import { type ReactNode, useEffect, useMemo, useRef } from "react"
+import { type ReactNode, useCallback, useEffect, useMemo, useRef } from "react"
 import type { GatewayClient } from "../api/client"
 import type { CallDetail, PartName } from "../api/types"
 import {
@@ -75,6 +75,13 @@ export function CallScreen(props: CallScreenProps) {
   const isRunning = call.outcome === "in_progress"
   const wanted = tab === "tokens" || tab === "times" || isRunning ? null : tab
   const part = usePart(client, call.id, wanted, `${call.outcome} ${call.breakdown}`)
+  const sections = useCallback(
+    (content: unknown) =>
+      tab === "messages"
+        ? messageSections(content, call.context)
+        : SECTIONS[tab as keyof typeof SECTIONS](content),
+    [tab, call.context?.inherited_messages, call.context?.complete],
+  )
   const bodyHeight = height - FRAME_LINES - FIXED_LINES
 
   useKeyboard((key) => {
@@ -111,7 +118,7 @@ export function CallScreen(props: CallScreenProps) {
     return (
       <Content
         key={tab}
-        sections={SECTIONS[tab]}
+        sections={sections}
         content={part.content}
         nothing={nothing}
         height={bodyHeight}
@@ -136,9 +143,8 @@ export function CallScreen(props: CallScreenProps) {
   )
 }
 
-const SECTIONS: Record<PartName, (content: unknown) => Section[]> = {
+const SECTIONS: Record<Exclude<PartName, "messages">, (content: unknown) => Section[]> = {
   system: systemSections,
-  messages: messageSections,
   tools: toolSections,
   response: responseSections,
   thinking: thinkingSections,

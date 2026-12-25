@@ -1,6 +1,6 @@
 import re
 
-from llm_gateway.formats.conversation import Message
+from llm_gateway.formats.conversation import Conversation, Message
 
 _NOTICE = re.compile(
     r"<(system-reminder|local-command-caveat|bash-stdout|bash-stderr)>.*?(?:</\1>|\Z)",
@@ -36,8 +36,10 @@ def typed_text(message: Message) -> str:
     return "\n".join(filter(None, typed)) if is_from_the_user else ""
 
 
-def is_housekeeping(text: str) -> bool:
-    return text.lstrip().startswith((_SUMMARY_REQUEST, _SUGGESTION_REQUEST, _SIDE_QUESTION))
+def is_housekeeping(conversation: Conversation) -> bool:
+    last = next((item for item in reversed(conversation.messages) if item.role == "user"), None)
+    requests = (_SUMMARY_REQUEST, _SUGGESTION_REQUEST, _SIDE_QUESTION)
+    return last is not None and any(text.lstrip().startswith(requests) for text in last.texts)
 
 
 def _without_markup(text: str) -> str:

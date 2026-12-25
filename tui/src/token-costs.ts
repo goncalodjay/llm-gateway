@@ -5,8 +5,9 @@ const TOKENS_PER_PRICE = 1_000_000n
 const UNKNOWN = "desconocido"
 const WITHOUT_PRICE = "sin precio"
 
-export function tokenCosts({ tokens, web_search_requests, cost }: CallDetail): string[][] {
+export function tokenCosts({ agent, tokens, web_search_requests, cost }: CallDetail): string[][] {
   const rate = cost.applied_rate
+  const [shortLived, longLived] = agent === "codex" ? ["30 min", "12 h"] : ["5 min", "1 h"]
   const line = (name: string, category: PriceCategory, quantity: number | null) => {
     const price = rate?.picousd_per_token[category]
     return [
@@ -20,8 +21,8 @@ export function tokenCosts({ tokens, web_search_requests, cost }: CallDetail): s
   }
   const cached = [
     line("Leídos de caché", "cache_read", tokens.cache_read_tokens),
-    line("Escritos en caché, 5 min", "cache_write_5m", tokens.cache_write_5m_tokens),
-    line("Escritos en caché, 1 h", "cache_write_1h", tokens.cache_write_1h_tokens),
+    line(`Escritos en caché, ${shortLived}`, "cache_write_5m", tokens.cache_write_5m_tokens),
+    line(`Escritos en caché, ${longLived}`, "cache_write_1h", tokens.cache_write_1h_tokens),
   ].filter(([, quantity]) => quantity !== UNKNOWN && quantity !== "0")
   const searchPrice = rate?.picousd_per_web_search ?? undefined
   return [
