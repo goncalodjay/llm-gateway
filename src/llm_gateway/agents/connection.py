@@ -2,6 +2,7 @@ import contextlib
 import hashlib
 import os
 import stat
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
@@ -13,7 +14,15 @@ from llm_gateway.agents.registry import Connection, Connections, DamagedRegistry
 from llm_gateway.config import Config, Paths, valid_upstream
 from llm_gateway.files import PRIVATE, replace_file
 
-type State = Literal["connected", "old_address", "disconnected", "modified", "unreadable"]
+type State = Literal[
+    "connected",
+    "old_address",
+    "other_provider",
+    "disconnected",
+    "modified",
+    "unreadable",
+    "not_installed",
+]
 type Ending = Literal["restored", "already_restored", "changed_by_user", "file_missing"]
 
 
@@ -47,6 +56,8 @@ class AgentConnections:
     def plan(self, agent: str, profile: Path) -> Change | None:
         adapter = ADAPTERS[agent]
         if not profile.is_dir():
+            if profile == Path(os.path.abspath(adapter.default_profile())):
+                raise CannotChange(f"{adapter.title} no está instalado: no existe {profile}")
             raise CannotChange(f"No existe el perfil {profile}")
         file = _real_file(adapter, profile)
         text = _read(file)
@@ -55,12 +66,17 @@ class AgentConnections:
         address = self._address(agent)
         current = _current(adapter, file, text)
         value = _address_in(adapter, file, current)
-        if text is not None and (refusal := adapter.refusal(text)) is not None:
+        original = text if text is not None else adapter.empty_file
+        with _explained(file):
+            refusal = None if text is None else adapter.refusal(profile, text, address)
+            connected_by_hand = value == address and adapter.uses_the_setting(original)
+        if refusal is not None and connected_by_hand:
+            return None
+        if refusal is not None:
             raise CannotChange(f"{file}: {refusal}")
 
         if known is not None and value == address and address in known.written:
             return None
-        original = text if text is not None else adapter.empty_file
         if known is not None and (value in known.written or self._is_this_gateway(value)):
             connection = replace(known, written=(*known.written, address))
         else:
@@ -70,15 +86,17 @@ class AgentConnections:
                 file=str(file),
                 written=(address,),
                 previous=None if self._is_this_gateway(value) else current,
-                created_section=not adapter.has_section(original),
+                created_sections=adapter.missing_sections(original),
                 created_file=text is None,
             )
         destination = self._destination(connection)
         self._require_same_destination(saved.without(connection), connection, destination)
+        with _explained(file):
+            new_text = adapter.write(original, adapter.literal(address))
         return Change(
             connection=connection,
             text=text,
-            new_text=adapter.write(original, adapter.literal(address)),
+            new_text=new_text,
             current=current,
             address=address,
             destination=destination,
@@ -124,7 +142,7 @@ class AgentConnections:
             file=str(file),
             written=(str(adapter.address(adapter.read(text))),),
             previous=None,
-            created_section=False,
+            created_sections=0,
             created_file=False,
         )
 
@@ -141,8 +159,13 @@ class AgentConnections:
         for agent, adapter in ADAPTERS.items():
             recorded = [Path(item.profile) for item in saved.items if item.agent == agent]
             profiles = adapter.profiles()
+            default = Path(os.path.abspath(adapter.default_profile()))
+            if not profiles and default.is_dir():
+                profiles = [default]
             files = {_real_file(adapter, profile) for profile in profiles}
             profiles += [item for item in recorded if _real_file(adapter, item) not in files]
+            if not profiles:
+                rows.append(ProfileState(agent, str(default), "not_installed"))
             rows += [
                 ProfileState(agent, str(profile), self._state(saved, agent, profile))
                 for profile in profiles
@@ -154,9 +177,13 @@ class AgentConnections:
         file = _real_file(adapter, profile)
         known = saved.find(agent, str(file))
         try:
-            value = _address_in(adapter, file, _current(adapter, file, _read(file)))
+            text = _read(file)
+            value = _address_in(adapter, file, _current(adapter, file, text))
         except (CannotChange, OSError):
             return "unreadable"
+        is_ours = known is not None or self._is_this_gateway(value)
+        if is_ours and text is not None and not adapter.uses_the_setting(text):
+            return "other_provider"
         if value == self._address(agent):
             return "connected"
         if known is not None:
@@ -226,15 +253,24 @@ def _restore(connection: Connection) -> Ending:
     current = _current(adapter, file, text)
     if adapter.address(current) not in connection.written:
         return "already_restored" if current == connection.previous else "changed_by_user"
-    if connection.previous is None:
-        text = adapter.remove(text, created_section=connection.created_section)
-    else:
-        text = adapter.write(text, connection.previous)
+    with _explained(file):
+        if connection.previous is None:
+            text = adapter.remove(text, created_sections=connection.created_sections)
+        else:
+            text = adapter.write(text, connection.previous)
     if connection.created_file and adapter.is_empty(text):
         file.unlink()
     else:
         replace_file(file, text.encode(), _mode(file))
     return "restored"
+
+
+@contextlib.contextmanager
+def _explained(file: Path) -> Iterator[None]:
+    try:
+        yield
+    except InvalidSettings as error:
+        raise CannotChange(f"{file} {error}") from None
 
 
 def _real_file(adapter: Adapter, profile: Path) -> Path:
@@ -251,10 +287,8 @@ def _read(file: Path) -> str | None:
 
 
 def _current(adapter: Adapter, file: Path, text: str | None) -> str | None:
-    try:
+    with _explained(file):
         return None if text is None else adapter.read(text)
-    except InvalidSettings as error:
-        raise CannotChange(f"{file} {error}") from None
 
 
 def _address_in(adapter: Adapter, file: Path, literal: str | None) -> str | None:

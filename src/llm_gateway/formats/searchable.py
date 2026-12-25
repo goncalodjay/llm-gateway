@@ -7,6 +7,8 @@ WITHOUT_READABLE_TEXT = frozenset(
         "role",
         "id",
         "tool_use_id",
+        "tool_call_id",
+        "finish_reason",
         "cache_control",
         "signature",
         "data",

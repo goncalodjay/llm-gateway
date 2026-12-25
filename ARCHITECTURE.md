@@ -17,7 +17,7 @@ La API de lectura (`/api/v1`) sirve esos datos a la TUI (`tui/`, en TypeScript c
 - `src/llm_gateway/api/`: API local de lectura. `app.py` tiene las rutas, el token y los errores; `reports.py`, el contenido de cada respuesta; `events.py`, los avisos en vivo.
 - `src/llm_gateway/local_days.py`: límites de cada día en la zona horaria del sistema.
 - `src/llm_gateway/commands.py`: comandos `connect`, `disconnect`, `status` y `service`: textos, confirmación y códigos de salida.
-- `src/llm_gateway/agents/`: conexión reversible de cada agente. `adapter.py` define lo que necesita cada agente, `adapters.py` los reúne, `claude_code.py` y `codex.py` saben dónde está su configuración y cómo cambiarla (`json_text.py` edita el JSON), `connection.py` conecta y desconecta y `registry.py` guarda las conexiones y el destino de cada agente.
+- `src/llm_gateway/agents/`: conexión reversible de cada agente. `adapter.py` define lo que necesita cada agente, `adapters.py` los reúne, `claude_code.py`, `codex.py`, `opencode.py`, `hermes.py` y `pi.py` saben dónde está su configuración y cómo cambiarla (`json_settings.py` es común a los que usan JSON y `json_text.py` lo edita), `connection.py` conecta y desconecta y `registry.py` guarda las conexiones y el destino de cada agente.
 - `src/llm_gateway/service/`: unidad de systemd y comprobación de que el gateway responde.
 - `src/llm_gateway/tui.py`: abre la TUI con Bun y le pasa la dirección, el archivo del token y el de configuración.
 - `tui/src/`: proyecto Bun aparte. `main.tsx` abre y cierra el terminal; `app.tsx` tiene el periodo, la pila de pantallas abiertas y las teclas comunes; `views.ts`, el estado de cada pantalla y qué pide a la API; `screens/`, cada pantalla; `api/`, el cliente HTTP, los tipos de las respuestas y la comprobación del puerto; `use-live.ts`, `use-part.ts` y `refresher.ts`, cuándo se cargan los datos; `content.ts` convierte el contenido de una llamada en texto y `responses-items.ts` adapta antes los elementos de OpenAI Responses; `session-rows.ts`, `token-costs.ts`, `format.ts`, `text.ts`, `chart.ts` y `list-position.ts`, lógica pura de presentación.
@@ -25,12 +25,12 @@ La API de lectura (`/api/v1`) sirve esos datos a la TUI (`tui/`, en TypeScript c
 - `src/llm_gateway/files.py`: sustitución atómica de archivos.
 - `src/llm_gateway/config.py`: rutas de archivos y `config.toml`.
 - `src/llm_gateway/context.py`: reconstruye el contexto de una llamada que solo envió lo nuevo, a partir de las anteriores.
-- `src/llm_gateway/proxy/`: servidor y cliente HTTP, y las cabeceras que se reenvían. `websocket.py` une las dos conexiones WebSocket y `response_calls.py` separa sus mensajes en llamadas.
+- `src/llm_gateway/proxy/`: servidor y cliente HTTP, y las cabeceras que se reenvían. `routes.py` compone la dirección del proveedor, `websocket.py` une las dos conexiones WebSocket y `response_calls.py` separa sus mensajes en llamadas.
 - `src/llm_gateway/recording/`: cola y hilo escritor, interpretación de cada llamada, ocultación de secretos y división del contenido.
-- `src/llm_gateway/formats/`: lectura de los protocolos (SSE, Anthropic Messages, OpenAI Responses, compresión). `protocols.py` elige el de cada agente; `anthropic.py` y `responses.py` ofrecen las mismas funciones. `breakdown.py` y `conversation.py` definen el resultado común a todos los protocolos.
+- `src/llm_gateway/formats/`: lectura de los protocolos (SSE, Anthropic Messages, OpenAI Responses, Chat Completions, compresión). `protocols.py` elige el de cada ruta; `anthropic.py`, `responses.py`, `chat.py` y `unknown.py` (el resto) ofrecen las mismas funciones. `breakdown.py` y `conversation.py` definen el resultado común a todos los protocolos.
 - `src/llm_gateway/pricing/`: tarifas (`rates.toml` es la copia inicial), coste de cada llamada y gasto real del mes.
 - `src/llm_gateway/reprice.py`: pone precio a las llamadas que no tenían tarifa.
-- `src/llm_gateway/sessions/`: reglas para agrupar llamadas en sesiones y consultas, y sus totales. `context.py` elige las reglas de cada agente (`RULES`) y `claude_code.py` y `codex.py` contienen las de cada uno.
+- `src/llm_gateway/sessions/`: reglas para agrupar llamadas en sesiones y consultas, y sus totales. `context.py` elige las reglas de cada agente (`RULES`) y `claude_code.py`, `codex.py` y `opencode_go.py` (OpenCode, Hermes y Pi) contienen las de cada uno.
 - `src/llm_gateway/storage/`: esquema, migraciones y acceso a SQLite. `sessions.py` aplica las reglas de agrupación sobre la base, `search.py` mantiene y consulta el índice de texto y `reading.py` hace las consultas de la API.
 - `tests/`: refleja `src/llm_gateway/`. `tests/support/` tiene el proveedor local y el arranque del gateway real.
 
@@ -39,12 +39,12 @@ La API de lectura (`/api/v1`) sirve esos datos a la TUI (`tui/`, en TypeScript c
 - `api` y `show` -> `views` -> `storage`, `sessions`, `formats` y `pricing`. `api` no escribe en la base; de `recording` solo usa los nombres de los avisos.
 - `cli` -> `commands` -> `agents`, `service` y `storage`. `agents` -> `config` y `files`; `service` -> `files`. Desconectar no usa la base: debe funcionar aunque esté dañada.
 - `cli` -> `tui.py` -> `config`. `tui/` solo conoce la API HTTP: no lee la base ni busca por su cuenta los archivos del gateway.
-- `proxy` -> `api/errors.py` (forma de los errores bajo `/api/v1`), `agents/registry.py` (a qué dirección reenvía), `recording` (le entrega las llamadas) y `formats` (qué compresiones se saben leer y qué evento cierra una respuesta).
+- `proxy` -> `api/errors.py` (forma de los errores bajo `/api/v1`), `agents/registry.py` (a qué dirección reenvía), `recording` (le entrega las llamadas) y `formats` (qué rutas son de inferencia, qué compresiones se saben leer y qué evento cierra una respuesta).
 - `recording` y `views` -> `context.py` -> `storage` y `formats`.
 - `recording` -> `formats`, `sessions` y `storage`. `storage` -> `sessions` -> `formats`. `storage` usa los tipos de `recording` (`call`, `content`) y de `formats` (`breakdown`).
 - `recording`, `storage` y `config` -> `pricing` -> `formats`.
 - `formats`, `sessions`, `pricing` (salvo `rates_file.py`, que lee el archivo), `recording/secrets.py` y `recording/content.py` son lógica pura: no importan aiohttp ni sqlite3.
-- Sistemas externos: los proveedores (`https://api.anthropic.com`, `https://api.openai.com` y `https://chatgpt.com`, desde `proxy/`) y el archivo SQLite (desde `storage/database.py`).
+- Sistemas externos: los proveedores (`https://api.anthropic.com`, `https://api.openai.com`, `https://chatgpt.com` y `https://opencode.ai`, desde `proxy/`) y el archivo SQLite (desde `storage/database.py`).
 
 ## Convenciones
 - Un fallo de registro nunca llega al agente: se anota en `recording_gaps` con su motivo (`storage_error`, `interpretation_error`, `queue_full`, `grouping_error`).
@@ -118,3 +118,10 @@ La API de lectura (`/api/v1`) sirve esos datos a la TUI (`tui/`, en TypeScript c
 - **A50. Un stream se reconoce por su texto aunque falte `Content-Type`.** El de ChatGPT no lo envía en el modo HTTP. Un evento de Responses sin `type` se ignora, sin perder el resto de la llamada.
 - **A51. En OpenAI Responses el total de entrada incluye la caché.** Se guarda la entrada menos lo leído y lo escrito. Si la resta es negativa, las categorías quedan desconocidas. El detalle por duración se ignora si falta el total escrito, para que las categorías sumen siempre el total informado. La escritura de 30 min ocupa la columna de 5 min y la de 12 h la de 1 h: son la corta y la larga de cada proveedor.
 - **A52. `openai_base_url` se escribe como primera línea de `config.toml`.** Ahí siempre es una clave de primer nivel, y quitarla devuelve el archivo idéntico. tomlkit valida y cambia una clave que ya existía.
+- **A53. El protocolo lo decide la ruta, no el agente.** OpenCode, Hermes y Pi usan tres según el modelo. Una ruta de inferencia sin protocolo conocido (la de Google) se reenvía y se guarda sin desglosar.
+- **A54. OpenCode Go recibe todo en `https://opencode.ai/zen/go/v1`, salvo Gemini.** Es la única base que acepta los tres protocolos; las del catálogo de OpenCode (`/inference/go/...`) solo aceptan el suyo. Gemini solo existe en `/inference/go/google/v1beta`. `/v1` se quita de la ruta si la base ya termina en él, porque cada biblioteca lo añade o no.
+- **A55. Chat Completions se guarda como lo envió el proveedor y se convierte al leerlo.** `content_parts` entrega los mensajes en bloques como los de Anthropic, y así la TUI y `show` no necesitan conocer otro formato.
+- **A56. Los subagentes de OpenCode cuelgan de su sesión; los de Hermes forman otra.** OpenCode envía `x-opencode-parent-session-id`. Hermes les da otro identificador, sin nada que los enlace.
+- **A57. `config.yaml` de Hermes se lee con ruamel.yaml, pero se cambia solo el texto de la dirección.** Volver a escribir el documento cambiaría comillas, sangrías y saltos de línea.
+- **A58. Un JSON con comentarios se lee, pero no se modifica.** OpenCode y Pi los admiten. `connect` muestra el fragmento que hay que añadir y `status` reconoce la conexión hecha a mano.
+- **A59. El precio rápido por encima de un tramo es el del tramo por la proporción entre el rápido y el normal.** OpenAI multiplica ambos recargos. Sin tarifa rápida o con un precio normal de 0 no hay proporción, y la llamada queda sin precio.

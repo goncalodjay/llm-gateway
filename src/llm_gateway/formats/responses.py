@@ -6,12 +6,14 @@ from typing import Any
 from llm_gateway.formats.breakdown import Breakdown, Parts, Tokens, ToolUse
 from llm_gateway.formats.common import (
     MALFORMED_EVENT_ERRORS,
+    SPEEDS,
     AssembledMessage,
     ResponseLink,
     UnknownFormat,
     as_object,
     as_text,
     count_in,
+    listed,
     type_of,
 )
 from llm_gateway.formats.conversation import Conversation, Message
@@ -21,7 +23,6 @@ FINAL_EVENTS = ("response.completed", "response.incomplete", "response.failed", 
 FAILED_EVENTS = ("response.failed", "error")
 TOOLS_ITEM = "additional_tools"
 INSTRUCTION_ROLES = ("developer", "system")
-SPEEDS = {"auto": "standard", "default": "standard", "priority": "fast"}
 PROVIDER_TOOLS = (
     "web_search",
     "file_search",
@@ -195,13 +196,13 @@ def _is_shown(item: Any) -> bool:
 
 def _declared_tools(request: dict[str, Any], items: list[Any]) -> list[Any]:
     return [
-        *_listed(request.get("tools")),
+        *listed(request.get("tools")),
         *(tool for item in items for tool in _tools_in(item)),
     ]
 
 
 def _tools_in(item: Any) -> list[Any]:
-    return _listed(item.get("tools")) if type_of(item) == TOOLS_ITEM else []
+    return listed(item.get("tools")) if type_of(item) == TOOLS_ITEM else []
 
 
 def _without_namespace(tool: Any) -> list[Any]:
@@ -250,7 +251,7 @@ def _texts(item: Any) -> tuple[str, ...]:
     content = as_object(item).get("content")
     if isinstance(content, str):
         return (as_text(content),)
-    texts = (as_text(as_object(part).get("text")) for part in _listed(content))
+    texts = (as_text(as_object(part).get("text")) for part in listed(content))
     return tuple(text for text in texts if text is not None)
 
 
@@ -298,7 +299,7 @@ def _canonical(item: Any) -> bytes:
 
 
 def _readable_reasoning(item: dict[str, Any]) -> dict[str, Any]:
-    pieces = [*_listed(item.get("summary")), *_listed(item.get("content"))]
+    pieces = [*listed(item.get("summary")), *listed(item.get("content"))]
     texts = [as_text(as_object(piece).get("text")) for piece in pieces]
     text = "\n\n".join(filter(None, texts)) or None
     return {"text": text, "hidden": text is None}
@@ -326,10 +327,6 @@ def _tool_name(item: dict[str, Any]) -> str | None:
     if name is None:
         return as_text(item["type"]).removesuffix("_call")
     return f"{namespace}.{name}" if namespace else name
-
-
-def _listed(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
 
 
 class _Assembler:

@@ -119,7 +119,7 @@ def _read_turn(connection: sqlite3.Connection, turn_id: str, before: int) -> Cur
         "SELECT text_hash, position, opened_by_main FROM turns WHERE id = ?", (turn_id,)
     ).fetchone()
     last_main_call = connection.execute(
-        "SELECT stop_reason = 'tool_use' OR stop_reason = 'completed'"
+        "SELECT stop_reason IN ('tool_use', 'tool_calls') OR stop_reason = 'completed'"
         " AND EXISTS (SELECT 1 FROM tool_uses WHERE call_id = calls.id)"
         " FROM calls WHERE turn_id = ? AND thread = 'main' AND started_at < ?"
         " ORDER BY started_at DESC LIMIT 1",

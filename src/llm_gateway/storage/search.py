@@ -11,7 +11,7 @@ from llm_gateway.recording.content import Shape, decode_blob
 
 SEARCHABLE_KEYS = {
     "request": ("system", "messages", "instructions", "input"),
-    "response": ("content", "output", "error"),
+    "response": ("content", "output", "choices", "error"),
 }
 TOKENIZER = "unicode61 remove_diacritics 2"
 EXCERPT_WORDS = 24

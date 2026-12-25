@@ -39,11 +39,11 @@ def complete_call(exchange: UnredactedExchange) -> Interpretation:
     response = _interpret_response(response_text, exchange, call)
     call.interpreted = request.understood and response.understood
     if call.kind == "inference":
-        call.breakdown = protocol_of(call.agent).break_down(
+        call.breakdown = protocol_of(call.path).break_down(
             request.value, response.value, output_confirmed=response.output_confirmed
         )
         call.interpreted = call.interpreted and call.breakdown.recognized
-    call.link = protocol_of(call.agent).link_of(request.value, response.value)
+    call.link = protocol_of(call.path).link_of(request.value, response.value)
     bodies = {"request": request.body, "response": response.body}
     return Interpretation(
         bodies={side: body for side, body in bodies.items() if body is not None},
@@ -76,7 +76,7 @@ def _interpret_response(text: str | None, exchange: UnredactedExchange, call: Ca
     if text is None or not _is_event_stream(content_type, text):
         return _json_or_text(text)
     try:
-        assembled = protocol_of(call.agent).assemble_stream(text)
+        assembled = protocol_of(call.path).assemble_stream(text)
         value = redact_json(assembled.message)
         body = split_json(value)
         first_token_ms = _first_token_ms(exchange)
@@ -96,7 +96,7 @@ def _is_event_stream(content_type: str, text: str) -> bool:
 
 def _first_token_ms(exchange: UnredactedExchange) -> int | None:
     def content_had_arrived(received_bytes: int) -> bool:
-        return protocol_of(exchange.call.agent).has_content(
+        return protocol_of(exchange.call.path).has_content(
             _readable(exchange.response_body[:received_bytes], exchange.response_headers) or ""
         )
 

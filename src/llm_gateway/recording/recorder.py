@@ -137,9 +137,14 @@ class Recorder:
 
     def _group_previous_calls(self, database: Database) -> bool:
         pending = database.calls_without_group(PREVIOUS_CALLS_BATCH)
-        for call_id, agent, headers in pending:
+        for call_id, agent, path, headers in pending:
             self._group(
-                database, call_id, agent, headers, lambda: read_context(database, call_id).request
+                database,
+                call_id,
+                agent,
+                path,
+                headers,
+                lambda: read_context(database, call_id).request,
             )
         if pending:
             self._announce("call.finished", pending[-1][0])
@@ -166,12 +171,13 @@ class Recorder:
         database: Database,
         call_id: str,
         agent: str,
+        path: str,
         headers: Headers,
         read_request: Callable[[], Any],
     ) -> None:
         try:
             names = {name.lower(): value for name, value in headers}
-            context = context_of(agent, names, protocol_of(agent).read_conversation(read_request()))
+            context = context_of(agent, names, protocol_of(path).read_conversation(read_request()))
             database.save_group(call_id, context)
         except sqlite3.OperationalError:
             raise
@@ -238,6 +244,7 @@ class Recorder:
                 database,
                 call.id,
                 call.agent,
+                call.path,
                 call.request_headers,
                 lambda: read_context(database, call.id).request if continues_another else request,
             )

@@ -5,13 +5,15 @@ import logging
 from collections.abc import Iterator, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
-from llm_gateway.config import DEFAULT_UPSTREAMS
+from llm_gateway.config import DEFAULT_UPSTREAMS, OPENCODE_GO
 from llm_gateway.files import replace_file
 
 OPENAI_API = DEFAULT_UPSTREAMS["codex"]
 CHATGPT = "https://chatgpt.com/backend-api/codex"
 CHATGPT_LOGIN = "chatgpt-account-id"
+OPENCODE_GO_WITHOUT_VERSION = OPENCODE_GO.removesuffix("/v1")
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +33,7 @@ class Connection:
     file: str
     written: tuple[str, ...]
     previous: str | None
-    created_section: bool
+    created_sections: int
     created_file: bool
 
 
@@ -65,10 +67,7 @@ class Registry:
         try:
             saved = json.loads(self._file.read_text(encoding="utf-8"))
             return Connections(
-                tuple(
-                    Connection(**item | {"written": tuple(item["written"])})
-                    for item in saved["connections"]
-                ),
+                tuple(_connection(item) for item in saved["connections"]),
                 dict(saved["destinations"]),
             )
         except FileNotFoundError:
@@ -93,6 +92,13 @@ class Registry:
             yield
 
 
+def _connection(saved: dict[str, Any]) -> Connection:
+    fields = saved | {"written": tuple(saved["written"])}
+    if "created_section" in fields:
+        fields["created_sections"] = int(fields.pop("created_section"))
+    return Connection(**fields)
+
+
 class Destinations:
     def __init__(self, configured: Mapping[str, str], file: Path) -> None:
         self._configured = configured
@@ -109,6 +115,8 @@ class Destinations:
         chosen = self._connected.get(agent, self._configured[agent])
         if chosen == OPENAI_API and CHATGPT_LOGIN in headers:
             return CHATGPT
+        if chosen == OPENCODE_GO_WITHOUT_VERSION:
+            return OPENCODE_GO
         return chosen
 
     def _refresh(self) -> None:

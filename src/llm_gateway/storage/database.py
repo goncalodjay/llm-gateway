@@ -281,13 +281,15 @@ class Database:
             (call_id,),
         )
 
-    def calls_without_group(self, limit: int) -> list[tuple[str, str, Headers]]:
+    def calls_without_group(self, limit: int) -> list[tuple[str, str, str, Headers]]:
         rows = self._connection.execute(
-            "SELECT id, agent, request_headers FROM calls WHERE grouping_pending = 1"
+            "SELECT id, agent, path, request_headers FROM calls WHERE grouping_pending = 1"
             " ORDER BY started_at LIMIT ?",
             (limit,),
         )
-        return [(call_id, agent, json.loads(headers)) for call_id, agent, headers in rows]
+        return [
+            (call_id, agent, path, json.loads(headers)) for call_id, agent, path, headers in rows
+        ]
 
     def save_group(self, call_id: str, context: CallContext) -> None:
         with self._transaction():

@@ -4,6 +4,10 @@ from dataclasses import dataclass
 
 _WHITESPACE = re.compile(r"[ \t\r\n]*")
 _DECODER = json.JSONDecoder()
+_COMMENT = re.compile(r'(?P<string>"(?:[^"\\]|\\.)*")|//[^\n]*|/\*.*?\*/', re.DOTALL)
+_TRAILING_COMMA = re.compile(r'(?P<string>"(?:[^"\\]|\\.)*")|,(?=\s*[}\]])', re.DOTALL)
+
+type Path = tuple[str, ...]
 
 
 class UnexpectedShape(Exception):
@@ -28,45 +32,61 @@ class _Object:
         return next((member for member in reversed(self.members) if member.key == key), None)
 
 
-def read_member(text: str, section: str, key: str) -> str | None:
-    inside = _section(text, section)
-    member = inside and inside.last(key)
+def read_member(text: str, path: Path) -> str | None:
+    inside, missing = _deepest(text, path[:-1])
+    member = None if missing else inside.last(path[-1])
     return text[member.value_start : member.end] if member else None
 
 
-def has_section(text: str, section: str) -> bool:
-    return _section(text, section) is not None
+def missing_sections(text: str, path: Path) -> int:
+    return len(_deepest(text, path[:-1])[1])
 
 
-def put_member(text: str, section: str, key: str, literal: str) -> str:
-    inside = _section(text, section)
-    if inside is None:
-        return _append(text, _root(text), section, _new_object(text, key, literal))
-    member = inside.last(key)
-    if member is None:
-        return _append(text, inside, key, literal)
-    return text[: member.value_start] + literal + text[member.end :]
+def put_member(text: str, path: Path, literal: str) -> str:
+    inside, missing = _deepest(text, path[:-1])
+    if not missing and (member := inside.last(path[-1])):
+        return text[: member.value_start] + literal + text[member.end :]
+    name, *inner = (*missing, path[-1])
+    depth = len(path) - len(inner)
+    return _append(text, inside, name, _nested(text, inner, literal, depth))
 
 
-def remove_member(text: str, section: str, key: str, *, drop_empty_section: bool) -> str:
-    inside = _section(text, section)
-    member = inside and inside.last(key)
-    if inside is None or member is None:
-        return text
-    text = _cut(text, inside, member)
-    if drop_empty_section and not _section(text, section).members:
-        root = _root(text)
-        text = _cut(text, root, root.last(section))
+def remove_member(text: str, path: Path, *, created_sections: int) -> str:
+    text = _remove(text, path)
+    innermost_first = [path[:length] for length in range(len(path) - 1, 0, -1)]
+    for section in innermost_first[:created_sections]:
+        if _deepest(text, section)[0].members:
+            break
+        text = _remove(text, section)
     return text
 
 
-def _section(text: str, section: str) -> _Object | None:
-    member = _root(text).last(section)
-    if member is None:
-        return None
-    if text[member.value_start] != "{":
-        raise UnexpectedShape
-    return _object(text, member.value_start)
+def _remove(text: str, path: Path) -> str:
+    inside, missing = _deepest(text, path[:-1])
+    member = None if missing else inside.last(path[-1])
+    return text if member is None else _cut(text, inside, member)
+
+
+def _deepest(text: str, sections: Path) -> tuple[_Object, Path]:
+    inside = _root(text)
+    for level, name in enumerate(sections):
+        member = inside.last(name)
+        if member is None:
+            return inside, sections[level:]
+        if text[member.value_start] != "{":
+            raise UnexpectedShape
+        inside = _object(text, member.value_start)
+    return inside, ()
+
+
+def without_comments(text: str) -> str:
+    for pattern in (_COMMENT, _TRAILING_COMMA):
+        text = pattern.sub(lambda found: found["string"] or _blank(found[0]), text)
+    return text
+
+
+def _blank(text: str) -> str:
+    return re.sub(r"[^\r\n]", " ", text)
 
 
 def _root(text: str) -> _Object:
@@ -104,17 +124,21 @@ def _append(text: str, target: _Object, key: str, literal: str) -> str:
     return f"{text[: last.end]},{member}{text[last.end :]}"
 
 
-def _new_object(text: str, key: str, literal: str) -> str:
+def _nested(text: str, names: list[str], literal: str, depth: int) -> str:
+    if not names:
+        return literal
+    name, *inner = names
     siblings = _root(text).members
-    if not siblings:
-        return f"{{{json.dumps(key)}: {literal}}}"
-    member = f"{json.dumps(key)}{_colon(text, siblings[-1])}{literal}"
-    gap = _gap_before(text, siblings[-1])
+    gap = _gap_before(text, siblings[-1]) if siblings else ""
+    colon = _colon(text, siblings[-1]) if siblings else ": "
+    member = f"{json.dumps(name)}{colon}{_nested(text, inner, literal, depth + 1)}"
     if "\n" not in gap:
         return f"{{{member}}}"
     line_break = "\r\n" if "\r\n" in gap else "\n"
     indentation = gap[gap.rindex("\n") + 1 :]
-    return f"{{{line_break}{indentation * 2}{member}{line_break}{indentation}}}"
+    return (
+        f"{{{line_break}{indentation * (depth + 1)}{member}{line_break}{indentation * depth}}}"
+    )
 
 
 def _gap_before(text: str, member: _Member) -> str:
