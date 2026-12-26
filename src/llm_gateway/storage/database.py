@@ -197,7 +197,8 @@ MIGRATIONS = (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         finished_at INTEGER,
         problem TEXT CHECK (problem IN ('clock', 'invalid_setting', 'error')),
-        erasure_pending INTEGER NOT NULL DEFAULT 0
+        erasure_pending INTEGER NOT NULL DEFAULT 0,
+        rewrite_pending INTEGER NOT NULL DEFAULT 1
     ) STRICT;
     INSERT INTO cleanup (id) VALUES (1);
     """,
@@ -215,7 +216,6 @@ INTERRUPT = """
 HASH_DIGITS = frozenset("0123456789abcdef")
 
 DAY_MS = 24 * 60 * 60 * 1000
-FIRST_VERSION_THAT_ERASES = 7
 REWRITE_COPIES = 2
 
 log = logging.getLogger(__name__)
@@ -634,10 +634,8 @@ class Database:
         self._connection.execute("PRAGMA synchronous = NORMAL")
         self._connection.execute("PRAGMA foreign_keys = ON")
         self._connection.execute("PRAGMA secure_delete = ON")
-        previous_version = self._version()
         self._migrate()
-        kept_deleted_content = 0 < previous_version < FIRST_VERSION_THAT_ERASES
-        if kept_deleted_content or not expiry.gives_back_space(self._connection):
+        if self._connection.execute("SELECT rewrite_pending FROM cleanup").fetchone() == (1,):
             self._rewrite()
 
     def _rewrite(self) -> None:
@@ -647,6 +645,7 @@ class Database:
             return
         try:
             self._connection.execute("VACUUM")
+            self._connection.execute("UPDATE cleanup SET rewrite_pending = 0")
             self.empty_write_ahead_log()
         except sqlite3.Error as error:
             log.warning("No se pudo compactar la base: %s", error)

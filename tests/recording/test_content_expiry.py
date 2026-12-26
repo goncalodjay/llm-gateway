@@ -1,6 +1,8 @@
 import json
+import sqlite3
 import time
 from contextlib import closing
+from types import SimpleNamespace
 
 import pytest
 
@@ -218,14 +220,23 @@ def test_a_codex_call_that_continues_an_expired_one_shows_what_is_left(tmp_path)
         assert (context.request["input"], context.is_complete) == ([item("dos")], False)
 
 
-def test_a_database_from_before_gives_back_space_and_what_it_had_deleted(tmp_path):
+def test_a_database_from_before_gives_back_space_and_what_it_had_deleted(
+    tmp_path, monkeypatch, caplog
+):
     file = tmp_path / "gateway.db"
+    with closing(sqlite3.connect(file)) as empty:
+        empty.execute("PRAGMA auto_vacuum = INCREMENTAL")
+        empty.execute("VACUUM")
     connection = create_first_version(file)
     connection.execute("CREATE TABLE old (text TEXT)")
     connection.executemany("INSERT INTO old VALUES (?)", [(ONLY_EXPIRED * 50,)] * 200)
     connection.commit()
     connection.execute("DROP TABLE old")
     connection.close()
+    with monkeypatch.context() as full_disk:
+        full_disk.setattr("shutil.disk_usage", lambda folder: SimpleNamespace(free=0))
+        Database(file).close()
+    assert "No hay espacio para compactar la base" in caplog.text
     assert ONLY_EXPIRED.encode() in file.read_bytes()
     with closing(Database(file)) as database:
         assert ONLY_EXPIRED.encode() not in file.read_bytes()
