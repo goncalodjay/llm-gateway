@@ -26,12 +26,12 @@ La API de lectura (`/api/v1`) sirve esos datos a la TUI (`tui/`, en TypeScript c
 - `src/llm_gateway/config.py`: rutas de archivos y `config.toml`.
 - `src/llm_gateway/context.py`: reconstruye el contexto de una llamada que solo envió lo nuevo, a partir de las anteriores.
 - `src/llm_gateway/proxy/`: servidor y cliente HTTP, y las cabeceras que se reenvían. `routes.py` compone la dirección del proveedor, `websocket.py` une las dos conexiones WebSocket y `response_calls.py` separa sus mensajes en llamadas.
-- `src/llm_gateway/recording/`: cola y hilo escritor, interpretación de cada llamada, ocultación de secretos y división del contenido.
+- `src/llm_gateway/recording/`: cola y hilo escritor, interpretación de cada llamada, ocultación de secretos y división del contenido. `cleanup.py` decide cuándo y qué contenido caduca.
 - `src/llm_gateway/formats/`: lectura de los protocolos (SSE, Anthropic Messages, OpenAI Responses, Chat Completions, compresión). `protocols.py` elige el de cada ruta; `anthropic.py`, `responses.py`, `chat.py` y `unknown.py` (el resto) ofrecen las mismas funciones. `breakdown.py` y `conversation.py` definen el resultado común a todos los protocolos.
 - `src/llm_gateway/pricing/`: tarifas (`rates.toml` es la copia inicial), coste de cada llamada y gasto real del mes.
 - `src/llm_gateway/reprice.py`: pone precio a las llamadas que no tenían tarifa.
 - `src/llm_gateway/sessions/`: reglas para agrupar llamadas en sesiones y consultas, y sus totales. `context.py` elige las reglas de cada agente (`RULES`) y `claude_code.py`, `codex.py` y `opencode_go.py` (OpenCode, Hermes y Pi) contienen las de cada uno.
-- `src/llm_gateway/storage/`: esquema, migraciones y acceso a SQLite. `sessions.py` aplica las reglas de agrupación sobre la base, `search.py` mantiene y consulta el índice de texto y `reading.py` hace las consultas de la API.
+- `src/llm_gateway/storage/`: esquema, migraciones y acceso a SQLite. `sessions.py` aplica las reglas de agrupación sobre la base, `search.py` mantiene y consulta el índice de texto, `expiry.py` borra el contenido caducado y `reading.py` hace las consultas de la API.
 - `tests/`: refleja `src/llm_gateway/`. `tests/support/` tiene el proveedor local y el arranque del gateway real.
 
 ## Dependencias
@@ -125,3 +125,9 @@ La API de lectura (`/api/v1`) sirve esos datos a la TUI (`tui/`, en TypeScript c
 - **A57. `config.yaml` de Hermes se lee con ruamel.yaml, pero se cambia solo el texto de la dirección.** Volver a escribir el documento cambiaría comillas, sangrías y saltos de línea.
 - **A58. Un JSON con comentarios se lee, pero no se modifica.** OpenCode y Pi los admiten. `connect` muestra el fragmento que hay que añadir y `status` reconoce la conexión hecha a mano.
 - **A59. El precio rápido por encima de un tramo es el del tramo por la proporción entre el rápido y el normal.** OpenAI multiplica ambos recargos. Sin tarifa rápida o con un precio normal de 0 no hay proporción, y la llamada queda sin precio.
+- **A60. La limpieza avanza en pasos cortos del hilo de registro, solo cuando no hay llamadas esperando.** Cada paso es una transacción completa: una interrupción nunca deja una llamada vigente sin contenido, y el único que escribe contenido es también el que lo borra. `calls.content_expired_at` marca lo ya borrado.
+- **A61. Borrar las filas no basta: `cleanup.erasure_pending` obliga a terminar el borrado físico.** El índice FTS5 conserva las palabras de lo borrado hasta fusionarse entero, y SQLite, las páginas libres y el WAL. La fusión también va por pasos y termina cuando no quedan lápidas en `search_index_data`: esperar a que no haya nada que fusionar no acabaría nunca mientras entran llamadas. Con `secure_delete`, SQLite sobrescribe lo que libera.
+- **A62. Una base anterior a la versión 7 se reescribe una vez con `VACUUM`.** Hasta entonces no se sobrescribía lo borrado, y activar `auto_vacuum` también lo exige. Si no hay sitio para dos copias, se avisa y se sigue sin compactar.
+- **A63. Al caducar la primera llamada que contenía un texto, la búsqueda señala la siguiente de la misma conversación.** Si no, un texto que sigue guardado dejaría de encontrarse.
+- **A64. El texto de una consulta caduca con su última llamada.** Las demás todavía lo contienen. Se conserva su hash, que permite reconocer la consulta si la sesión continúa.
+- **A65. La limpieza se detiene si el último uso fue hace más de un día y borraría llamadas de las 24 h anteriores a él.** Es lo que se ve con el reloj adelantado. Tras más tiempo parado que el plazo ocurre lo mismo, y se resuelve con la siguiente llamada.

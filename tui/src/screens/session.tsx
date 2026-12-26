@@ -5,6 +5,7 @@ import {
   cost,
   count,
   duration,
+  expiryNotice,
   moment,
   outcomeName,
   shortHash,
@@ -158,6 +159,7 @@ function callCells(row: Exclude<SessionRow, { kind: "turn" }>): string[] {
 }
 
 function textOf(turn: Turn): string {
+  if (turn.content_expired_at !== null) return expiryNotice(turn.content_expired_at)
   return turn.user_text?.trim() || "(sin texto)"
 }
 

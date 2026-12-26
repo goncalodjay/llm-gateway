@@ -13,7 +13,16 @@ import {
   toolName,
   toolSections,
 } from "../content"
-import { cost, count, duration, moment, outcomeName, rateName, shortHash } from "../format"
+import {
+  cost,
+  count,
+  duration,
+  expiryNotice,
+  moment,
+  outcomeName,
+  rateName,
+  shortHash,
+} from "../format"
 import { firstVisible, listStep, moved, selectedIndex } from "../list-position"
 import { fitted, table } from "../text"
 import { tokenCosts } from "../token-costs"
@@ -73,7 +82,8 @@ export function CallScreen(props: CallScreenProps) {
   const { call } = data
   const { tab } = view
   const isRunning = call.outcome === "in_progress"
-  const wanted = tab === "tokens" || tab === "times" || isRunning ? null : tab
+  const hasContent = !isRunning && call.content_expired_at === null
+  const wanted = tab === "tokens" || tab === "times" || !hasContent ? null : tab
   const part = usePart(client, call.id, wanted, `${call.outcome} ${call.breakdown}`)
   const sections = useCallback(
     (content: unknown) =>
@@ -109,6 +119,7 @@ export function CallScreen(props: CallScreenProps) {
     if (tab === "tokens") return <Tokens call={call} width={width} />
     if (tab === "times") return <Times call={call} width={width} />
     if (isRunning) return <Line>La llamada sigue en curso; su contenido aparecerá al terminar</Line>
+    if (call.content_expired_at !== null) return <Line>{expiryNotice(call.content_expired_at)}</Line>
     if (!part.isLoaded) return <Waiting problem={part.problem} />
     if (tab === "tools" && Array.isArray(part.content) && part.content.length > 0)
       return (
@@ -151,6 +162,7 @@ const SECTIONS: Record<Exclude<PartName, "messages">, (content: unknown) => Sect
 }
 
 function notice({ call, errorMessage }: CallData): string {
+  if (call.content_expired_at !== null) return `⚠ ${expiryNotice(call.content_expired_at)}`
   switch (call.outcome) {
     case "provider_error":
       return `⚠ ${errorMessage ?? "El proveedor no explicó el error"}`

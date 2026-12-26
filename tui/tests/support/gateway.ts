@@ -19,6 +19,8 @@ export interface SeededCall {
   model?: string
   outcome?: string
   duration?: number
+  request?: Record<string, unknown>
+  text?: string
 }
 
 export class Gateway {

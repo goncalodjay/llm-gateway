@@ -12,6 +12,7 @@ from llm_gateway.pricing.rates import exact_decimal
 from llm_gateway.pricing.spend import Subscription
 
 DEFAULT_PORT = 8377
+DEFAULT_CONTENT_DAYS = 60
 AGENTS = ("claude", "codex", "opencode", "hermes", "pi")
 CURRENCY = re.compile("[A-Z]{3}")
 OPENCODE_GO = "https://opencode.ai/zen/go/v1"
@@ -89,14 +90,27 @@ class Config:
     metered_agents: frozenset[str] = frozenset()
 
 
-def load_config(file: Path) -> Config:
+def load_content_days(file: Path) -> int:
+    retention = _read_settings(file).get("retention", {})
+    days = (
+        retention.get("content_days", DEFAULT_CONTENT_DAYS) if isinstance(retention, dict) else None
+    )
+    if type(days) is not int or days < 0:
+        raise ConfigError(f"{file}: retention.content_days debe ser un número de días, o 0")
+    return days
+
+
+def _read_settings(file: Path) -> dict[str, Any]:
     try:
-        settings = tomllib.loads(file.read_text(encoding="utf-8"), parse_float=exact_decimal)
+        return tomllib.loads(file.read_text(encoding="utf-8"), parse_float=exact_decimal)
     except FileNotFoundError:
-        settings = {}
+        return {}
     except ValueError as error:
         raise ConfigError(f"{file} no es un TOML válido: {error}") from error
 
+
+def load_config(file: Path) -> Config:
+    settings = _read_settings(file)
     port = settings.get("port", DEFAULT_PORT)
     if type(port) is not int or not 1 <= port <= 65535:
         raise ConfigError(f"{file}: port debe ser un número entre 1 y 65535")

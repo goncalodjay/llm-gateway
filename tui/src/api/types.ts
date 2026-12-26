@@ -79,6 +79,7 @@ export interface Turn extends Totals {
   id: string
   order: number
   user_text: string | null
+  content_expired_at: string | null
   duration_ms: number
   tools: { name: string | null; count: number }[]
 }
@@ -153,6 +154,7 @@ export interface CallDetail {
   }
   tokens: Omit<Tokens, "partial"> & { thinking_tokens: number | null }
   web_search_requests: number | null
+  content_expired_at: string | null
   context: CallContext | null
   cost: Cost & { missing: "no_rate" | "unknown_tokens" | null; applied_rate: AppliedRate | null }
 }

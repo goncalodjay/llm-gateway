@@ -27,6 +27,7 @@ from llm_gateway.views import (
     content_of,
     cost_view,
     date_view,
+    expiry_message,
     session_summary,
     session_view,
     totals_view,
@@ -123,7 +124,13 @@ def part(database: ReadingDatabase, path: Path) -> Any:
     if name not in PART_NAMES:
         raise not_found(f"No existe la parte {name}; las partes son {', '.join(PART_NAMES)}")
     found = _only_match(database, "calls", path["id"])
-    return {"id": found["id"], "part": name, "content": content_of(database, found).parts.get(name)}
+    content = content_of(database, found)
+    if content is None:
+        expired_at = found["content_expired_at"]
+        raise ApiError(
+            410, "content_expired", expiry_message(expired_at), expired_at=date_view(expired_at)
+        )
+    return {"id": found["id"], "part": name, "content": content.parts.get(name)}
 
 
 def search(database: ReadingDatabase, query: Query) -> Any:

@@ -7,6 +7,7 @@ from pathlib import Path
 from llm_gateway.recording.call import Gap
 from llm_gateway.storage.database import Database
 from tests.support.api import USD, noon, save_call
+from tests.support.cleanup import clean
 
 if __name__ == "__main__":
     file = Path(sys.argv[1])
@@ -17,4 +18,5 @@ if __name__ == "__main__":
             usd = call.pop("usd", None)
             cost = None if usd is None else int(Decimal(usd) * USD)
             save_call(database, noon(call.pop("days_ago", 0)) + order, cost, **call)
+        clean(database)
         database.save_gaps([Gap("claude", "queue_full", "", noon(0))] * seed.get("gaps", 0))

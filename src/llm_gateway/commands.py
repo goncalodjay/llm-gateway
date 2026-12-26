@@ -16,13 +16,20 @@ from llm_gateway.config import (
     ConfigError,
     Paths,
     load_config,
+    load_content_days,
 )
 from llm_gateway.service import systemd
 from llm_gateway.service.health import gateway_responds
-from llm_gateway.storage.database import Database, NewerDatabase, OutdatedDatabase
+from llm_gateway.storage.database import (
+    DAY_MS,
+    CleanupState,
+    Database,
+    NewerDatabase,
+    OutdatedDatabase,
+)
+from llm_gateway.storage.expiry import CleanupProblem
 
 DONE, FAILED, NEEDS_CONFIRMATION, NOT_RESPONDING = 0, 1, 2, 3
-DAY_MS = 24 * 60 * 60 * 1000
 
 STATES: dict[State, str] = {
     "connected": "conectado",
@@ -32,6 +39,11 @@ STATES: dict[State, str] = {
     "modified": "modificado a mano",
     "unreadable": "no se puede leer",
     "not_installed": "no instalado",
+}
+CLEANUP_PROBLEMS: dict[CleanupProblem, str] = {
+    "clock": "Detenida: borraría llamadas del último día de uso; comprueba la fecha del sistema",
+    "invalid_setting": "Detenida: retention.content_days no era válido",
+    "error": "La última falló; se repetirá. Mira el log",
 }
 ENDINGS: dict[Ending, str] = {
     "restored": "desconectado",
@@ -105,13 +117,15 @@ def status() -> int:
     print(f"Servicio: {'activo' if systemd.is_active() else 'inactivo'}")
     answer = "responde" if responds else "no responde"
     print(f"Gateway:  {answer} en http://127.0.0.1:{config.port}")
-    last_calls, gaps = _recorded(paths)
+    last_calls, gaps, cleanup = _recorded(paths)
     print(f"Llamadas sin registrar en las últimas 24 h: {'desconocido' if gaps is None else gaps}")
+    print(f"Base de datos: {_size_of_database(paths.database)}")
+    print(f"Contenido: {_retention(paths.config_file)}. Última limpieza: {_cleanup_text(cleanup)}")
     for row in AgentConnections(paths, config).states():
         if last_calls is None:
             last = "desconocida"
         elif row.agent in last_calls:
-            last = f"{datetime.fromtimestamp(last_calls[row.agent] / 1000):%Y-%m-%d %H:%M:%S}"
+            last = _local_time(last_calls[row.agent])
         else:
             last = "ninguna"
         print(f"{row.agent}  {row.profile}  {STATES[row.state]}  última llamada: {last}")
@@ -170,12 +184,43 @@ def _refusal(confirmed: bool) -> int | None:
     return FAILED
 
 
-def _recorded(paths: Paths) -> tuple[dict[str, int] | None, int | None]:
+def _size_of_database(file: Path) -> str:
+    parts = (file, file.with_name(f"{file.name}-wal"))
+    size = sum(part.stat().st_size for part in parts if part.exists())
+    return f"{size / 1_000_000:.1f} MB".replace(".", ",")
+
+
+def _retention(config_file: Path) -> str:
+    try:
+        days = load_content_days(config_file)
+    except ConfigError as error:
+        return f"no se borra ({error})"
+    return "no caduca" if days == 0 else f"caduca a los {days} días"
+
+
+def _cleanup_text(cleanup: CleanupState | None) -> str:
+    if cleanup is None:
+        return "desconocida"
+    last = "ninguna" if cleanup.finished_at is None else _local_time(cleanup.finished_at)
+    return last if cleanup.problem is None else f"{last}. {CLEANUP_PROBLEMS[cleanup.problem]}"
+
+
+def _local_time(milliseconds: int) -> str:
+    return f"{datetime.fromtimestamp(milliseconds / 1000):%Y-%m-%d %H:%M:%S}"
+
+
+def _recorded(
+    paths: Paths,
+) -> tuple[dict[str, int] | None, int | None, CleanupState | None]:
     if not paths.database.exists():
-        return {}, 0
+        return {}, 0, CleanupState(None, None)
     try:
         with closing(Database(paths.database, access="read")) as database:
             since = int(time.time() * 1000) - DAY_MS
-            return database.last_call_by_agent(), database.count_gaps(since)
+            return (
+                database.last_call_by_agent(),
+                database.count_gaps(since),
+                database.last_cleanup(),
+            )
     except (sqlite3.Error, OutdatedDatabase, NewerDatabase):
-        return None, None
+        return None, None, None

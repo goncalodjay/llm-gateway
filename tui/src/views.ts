@@ -192,7 +192,7 @@ async function loadCall(client: GatewayClient, id: string): Promise<CallData> {
   const call = await client.get<CallDetail>(`/calls/${id}`)
   const [turn, answer] = await Promise.all([
     call.turn_id === null ? null : client.get<TurnDetail>(`/turns/${call.turn_id}`),
-    call.outcome === "provider_error"
+    call.outcome === "provider_error" && call.content_expired_at === null
       ? client.get<{ content: unknown }>(`/calls/${id}/parts/response`)
       : null,
   ])
