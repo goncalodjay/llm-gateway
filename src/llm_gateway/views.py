@@ -43,6 +43,7 @@ def session_view(
                 "id": turn["id"],
                 "order": order,
                 "user_text": turn["user_text"],
+                "content_expired_at": _expiry_view(turn),
                 **_limits(turn),
                 **totals_view(totals_of(calls_by_turn[turn["id"]])),
                 "tools": [
@@ -91,6 +92,7 @@ def turn_view(database: Database, turn: dict[str, Any]) -> dict[str, Any]:
         "id": turn["id"],
         **turn_place(database, turn),
         "user_text": turn["user_text"],
+        "content_expired_at": _expiry_view(turn),
         **_limits(turn),
         **totals_view(totals_of(calls)),
         "calls": [
@@ -143,6 +145,7 @@ def call_view(
             "applied_rate": json.loads(call["applied_rate"] or "null"),
         },
         "tool_uses": database.read_tool_uses(call["id"]),
+        "content_expired_at": _expiry_view(call),
         "part_bytes": content and {name: _size(content.parts.get(name)) for name in PART_NAMES},
         "context": content
         and {
@@ -153,7 +156,9 @@ def call_view(
     }
 
 
-def content_of(database: Database, call: Mapping[str, Any]) -> CallContent:
+def content_of(database: Database, call: Mapping[str, Any]) -> CallContent | None:
+    if call["content_expired_at"] is not None:
+        return None
     context = read_context(database, call["id"])
     response = database.read_body(call["id"], "response")
     parts = protocol_of(call["path"]).content_parts(context.request, response)
@@ -182,6 +187,16 @@ def cost_view(picousd: int | None, unpriced_calls: int) -> dict[str, Any]:
 
 def date_view(milliseconds: int) -> str:
     return datetime.fromtimestamp(milliseconds / 1000, UTC).isoformat(timespec="milliseconds")
+
+
+def expiry_message(expired_at: int) -> str:
+    day = datetime.fromtimestamp(expired_at / 1000)
+    return f"El contenido de la llamada caducó el {day:%d/%m/%Y}"
+
+
+def _expiry_view(owner: Mapping[str, Any]) -> str | None:
+    expired_at = owner["content_expired_at"]
+    return None if expired_at is None else date_view(expired_at)
 
 
 def _cost_of_call(call: Mapping[str, Any]) -> dict[str, Any]:

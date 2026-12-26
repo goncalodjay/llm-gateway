@@ -58,6 +58,8 @@ def save_call(
     duration: int = 1000,
     model: str = "claude-opus-5-6",
     request: Any = None,
+    response: Any = None,
+    text: str | None = None,
     kind: str = "inference",
     project: str | None = None,
 ) -> str:
@@ -67,8 +69,11 @@ def save_call(
         recognized=True, response_model=model, tokens=Tokens(input_tokens=10, output_tokens=5)
     )
     call.cost = Cost(missing="no_rate") if cost is None else Cost(picousd=cost)
-    database.save_finished(call, {} if request is None else {"request": split_json(request)})
-    message = UserMessage(f"consulta {started_at}", 0)
+    bodies = {"request": request, "response": response}
+    database.save_finished(
+        call, {side: split_json(body) for side, body in bodies.items() if body is not None}
+    )
+    message = UserMessage(text or f"consulta {started_at}", 0)
     context = CallContext(
         session=session,
         project=project,

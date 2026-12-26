@@ -35,7 +35,7 @@ OpenCode, Hermes y Pi se conectan solo para el proveedor OpenCode Go (`opencode-
 - Los subagentes de Hermes aparecen como sesiones aparte.
 
 ```sh
-llm-gateway status              # servicio, perfiles conectados y última llamada
+llm-gateway status              # servicio, base de datos, limpieza y perfiles conectados
 llm-gateway disconnect claude   # vuelve a la conexión anterior
 llm-gateway disconnect --all
 llm-gateway service uninstall   # conserva los datos
@@ -91,7 +91,7 @@ curl -H "Authorization: Bearer $(cat ~/.local/state/llm-gateway/api-token)" \
 | `/sessions?agent=&cursor=&limit=` | sesiones, primero las que empezaron más tarde |
 | `/sessions/{id}?after=&limit=` | una sesión, sus llamadas en curso y sus consultas; `after` es el número de la última ya leída |
 | `/turns/{id}`, `/calls/{id}` | una consulta o una llamada |
-| `/calls/{id}/parts/{parte}` | el contenido de una parte |
+| `/calls/{id}/parts/{parte}` | el contenido de una parte, o 410 `content_expired` si ya caducó |
 | `/search?q=&agent=&cursor=&limit=` | busca por hash y por texto |
 | `/events` | avisos en vivo (SSE) |
 
@@ -109,6 +109,17 @@ upstream = "https://api.anthropic.com"
 ```
 
 Codex usa `https://chatgpt.com/backend-api/codex` o `https://api.openai.com/v1` según el inicio de sesión. Un `upstream` distinto en `[agents.codex]` sustituye a los dos. OpenCode, Hermes y Pi usan `https://opencode.ai/zen/go/v1`.
+
+### Caducidad del contenido
+
+A los 60 días de cada llamada se borran sus mensajes, respuestas, herramientas, cabeceras y texto de búsqueda. Los tokens, el coste, los tiempos, el modelo y su sesión se conservan siempre. Para cambiar el plazo:
+
+```toml
+[retention]
+content_days = 30   # 0: no caduca
+```
+
+La limpieza se hace un minuto después de arrancar y luego cada 6 horas, con el valor que haya en ese momento. Alargar el plazo no recupera lo ya borrado. No se borra nada si el valor no es válido, o si una fecha del sistema adelantada haría caducar llamadas del último día de uso; `status` lo indica. Las copias de configuración que hace `connect` no caducan.
 
 ### Tarifas
 

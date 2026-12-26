@@ -154,6 +154,15 @@ export function monthName(month: string): string {
   return monthAndYear.format(new Date(`${month}-01`))
 }
 
+export function expiryNotice(expiredAt: string): string {
+  const day = new Date(expiredAt).toLocaleDateString("es-ES", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  })
+  return `Contenido caducado el ${day}`
+}
+
 export function moment(instant: string): string {
   return new Date(instant)
     .toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })

@@ -363,3 +363,32 @@ test("a Codex call shows its tools, the inherited context and what it added", as
   tui.keys.pressKey("6")
   await tui.shows("Escritos en caché, 30 min")
 }, 20_000)
+
+test("an expired turn and call say when their content expired and keep their figures", async () => {
+  await using gateway = await Gateway.create()
+  const request = { messages: [{ role: "user", content: "arregla el error" }] }
+  await gateway.seed([
+    { days_ago: 61, session: "s", usd: "0.5", outcome: "provider_error", request },
+    { days_ago: 0, session: "s", usd: "0.25", text: "ahora las pruebas", request },
+  ])
+  await gateway.start()
+  using tui = await openTui(gateway, { width: 100, height: 30 })
+  const expired = `Contenido caducado el ${new Date().toLocaleDateString("es-ES", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  })}`
+
+  await openFirstSession(tui)
+  await tui.shows(expired, "ahora las pruebas", "0,75 US$")
+  tui.keys.pressEnter()
+  await tui.shows("▾", "claude-opus-5-6")
+  tui.keys.pressArrow("down")
+  tui.keys.pressEnter()
+  await tui.shows("› Llamada", `⚠ ${expired}`, "0,50 US$")
+  expect((await tui.lines()).filter((line) => line.includes(expired))).toHaveLength(2)
+  tui.keys.pressKey("6")
+  await tui.shows("Entrada", "10")
+  tui.keys.pressKey("7")
+  await tui.shows("Primer token", "100 ms")
+}, 20_000)

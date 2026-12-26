@@ -11,6 +11,7 @@ from llm_gateway.api.token import ApiToken
 from llm_gateway.config import Config, Paths
 from llm_gateway.pricing.rates_file import RatesFile
 from llm_gateway.proxy.app import HEADER_LIMIT_BYTES, create_app
+from llm_gateway.recording.cleanup import ContentCleanup
 from llm_gateway.recording.recorder import Recorder
 
 SHUTDOWN_SECONDS = 10
@@ -19,7 +20,12 @@ TIMES_AIOHTTP_WAITS_ITS_TIMEOUT = 2
 
 async def serve(port: int, config: Config, paths: Paths, token: ApiToken) -> None:
     events = EventHub()
-    recorder = Recorder(paths.database, RatesFile(paths.rates_file), announce=events.publish)
+    recorder = Recorder(
+        paths.database,
+        RatesFile(paths.rates_file),
+        ContentCleanup(paths.config_file),
+        announce=events.publish,
+    )
     billing = Billing(config.subscriptions, config.metered_agents)
     api = create_api(paths.database, token, billing, events)
     runner = web.AppRunner(

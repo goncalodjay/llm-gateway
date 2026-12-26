@@ -1,4 +1,6 @@
 import json
+import logging
+import shutil
 import sqlite3
 from collections.abc import Iterable, Mapping
 from compression import zstd
@@ -12,6 +14,8 @@ from llm_gateway.pricing.spend import AgentCost
 from llm_gateway.recording.call import Call, Gap, Headers
 from llm_gateway.recording.content import StoredBody, rebuild
 from llm_gateway.sessions.context import CallContext
+from llm_gateway.storage import expiry
+from llm_gateway.storage.expiry import CleanupProblem
 from llm_gateway.storage.search import TOKENIZER, index_call
 from llm_gateway.storage.sessions import EndedCall, group_call
 
@@ -185,6 +189,19 @@ MIGRATIONS = (
     CREATE INDEX calls_by_response ON calls (agent, response_id, started_at)
         WHERE response_id IS NOT NULL;
     """,
+    """
+    ALTER TABLE calls ADD COLUMN content_expired_at INTEGER;
+    ALTER TABLE turns ADD COLUMN content_expired_at INTEGER;
+    CREATE INDEX calls_with_content ON calls (started_at) WHERE content_expired_at IS NULL;
+    CREATE TABLE cleanup (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        finished_at INTEGER,
+        problem TEXT CHECK (problem IN ('clock', 'invalid_setting', 'error')),
+        erasure_pending INTEGER NOT NULL DEFAULT 0,
+        rewrite_pending INTEGER NOT NULL DEFAULT 1
+    ) STRICT;
+    INSERT INTO cleanup (id) VALUES (1);
+    """,
 )
 
 
@@ -197,6 +214,11 @@ INTERRUPT = """
 """
 
 HASH_DIGITS = frozenset("0123456789abcdef")
+
+DAY_MS = 24 * 60 * 60 * 1000
+REWRITE_COPIES = 2
+
+log = logging.getLogger(__name__)
 
 type Table = Literal["calls", "turns", "sessions"]
 type Access = Literal["own", "update", "read"]
@@ -219,8 +241,15 @@ class PreviousCall:
     id: str | None
 
 
+@dataclass(frozen=True)
+class CleanupState:
+    finished_at: int | None
+    problem: CleanupProblem | None
+
+
 class Database:
     def __init__(self, file: Path, *, access: Access = "own") -> None:
+        self._file = file
         mode = {"own": "rwc", "update": "rw", "read": "ro"}[access]
         self._connection = sqlite3.connect(
             f"{file.absolute().as_uri()}?mode={mode}", uri=True, isolation_level=None, timeout=5
@@ -319,6 +348,48 @@ class Database:
 
     def give_up_search(self, call_id: str) -> None:
         self._connection.execute("UPDATE calls SET search_pending = 0 WHERE id = ?", (call_id,))
+
+    def would_expire_recent_use(self, before: int, now: int) -> bool:
+        (latest,) = self._connection.execute("SELECT max(started_at) FROM calls").fetchone()
+        if latest is None or now - latest < DAY_MS:
+            return False
+        return expiry.has_content_since(self._connection, latest - DAY_MS, before)
+
+    def expire_calls(self, before: int, now: int, limit: int) -> int:
+        with self._transaction():
+            expired = expiry.expire_calls(self._connection, before, now, limit)
+            if expired:
+                self._connection.execute("UPDATE cleanup SET erasure_pending = 1")
+            return expired
+
+    def has_erasure_pending(self) -> bool:
+        return self._connection.execute("SELECT erasure_pending FROM cleanup").fetchone() == (1,)
+
+    def index_keeps_deleted_words(self) -> bool:
+        return expiry.index_keeps_deleted_words(self._connection)
+
+    def erase_from_index(self, *, starting: bool) -> bool:
+        return expiry.erase_from_index(self._connection, starting=starting)
+
+    def release_free_pages(self) -> bool:
+        return expiry.release_free_pages(self._connection)
+
+    def empty_write_ahead_log(self) -> bool:
+        return expiry.empty_write_ahead_log(self._connection)
+
+    def note_erasure_done(self) -> None:
+        self._connection.execute("UPDATE cleanup SET erasure_pending = 0")
+
+    def save_cleanup(self, finished_at: int | None, problem: CleanupProblem | None) -> None:
+        self._connection.execute(
+            "UPDATE cleanup SET finished_at = coalesce(?, finished_at), problem = ?",
+            (finished_at, problem),
+        )
+
+    def last_cleanup(self) -> CleanupState:
+        return CleanupState(
+            *self._connection.execute("SELECT finished_at, problem FROM cleanup").fetchone()
+        )
 
     def calls_without_rate(self, after: str, limit: int) -> dict[str, Breakdown]:
         rows = self._rows(
@@ -562,7 +633,22 @@ class Database:
         self._connection.execute("PRAGMA journal_mode = WAL")
         self._connection.execute("PRAGMA synchronous = NORMAL")
         self._connection.execute("PRAGMA foreign_keys = ON")
+        self._connection.execute("PRAGMA secure_delete = ON")
         self._migrate()
+        if self._connection.execute("SELECT rewrite_pending FROM cleanup").fetchone() == (1,):
+            self._rewrite()
+
+    def _rewrite(self) -> None:
+        size = self._file.stat().st_size
+        if shutil.disk_usage(self._file.parent).free < size * REWRITE_COPIES:
+            log.warning("No hay espacio para compactar la base: se necesita el doble de su tamaño")
+            return
+        try:
+            self._connection.execute("VACUUM")
+            self._connection.execute("UPDATE cleanup SET rewrite_pending = 0")
+            self.empty_write_ahead_log()
+        except sqlite3.Error as error:
+            log.warning("No se pudo compactar la base: %s", error)
 
     def _migrate(self) -> None:
         version = self._version()

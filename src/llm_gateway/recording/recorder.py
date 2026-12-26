@@ -1,3 +1,4 @@
+import contextlib
 import logging
 import queue
 import sqlite3
@@ -12,6 +13,7 @@ from llm_gateway.formats.protocols import protocol_of
 from llm_gateway.pricing.cost import Cost, cost_of
 from llm_gateway.pricing.rates_file import RatesFile
 from llm_gateway.recording.call import Call, Gap, Headers, UnredactedExchange
+from llm_gateway.recording.cleanup import ContentCleanup
 from llm_gateway.recording.content import StoredBody
 from llm_gateway.recording.interpret import (
     break_down_saved,
@@ -36,11 +38,13 @@ class Recorder:
         self,
         database_file: Path,
         rates: RatesFile,
+        cleanup: ContentCleanup,
         queue_limit: int = QUEUE_LIMIT_BYTES,
         announce: Callable[[Notice, str], None] = lambda notice, call_id: None,
     ) -> None:
         self._file = database_file
         self._rates = rates
+        self._cleanup = cleanup
         self._queue_limit = queue_limit
         self._announce = announce
         self._queue: queue.SimpleQueue[Call | UnredactedExchange | Gap | None] = queue.SimpleQueue()
@@ -94,18 +98,17 @@ class Recorder:
                 self._attempt(self._save_gaps)
         if self._gaps and not self._attempt(self._save_gaps):
             log.error("Quedaron %d llamadas sin registrar y sin anotar", len(self._gaps))
-        if self._database is not None:
-            self._database.close()
+        self._close_database()
 
     def _load_rates(self) -> None:
         self._rates.create_if_missing()
         self._rates.current()
 
-    def _seconds_until_pending_work(self) -> float | None:
+    def _seconds_until_pending_work(self) -> float:
         something_pending = self._previous_calls_pending or self._search_pending
         if self._gaps or (something_pending and self._failing):
             return RETRY_SECONDS
-        return 0 if something_pending else None
+        return 0 if something_pending else self._cleanup.seconds_until_due()
 
     def _do_pending_work(self) -> None:
         if self._gaps and not self._attempt(self._save_gaps):
@@ -114,6 +117,18 @@ class Recorder:
             self._attempt(self._break_down_previous_calls)
         elif self._search_pending:
             self._attempt(self._index_previous_calls)
+        elif self._cleanup.seconds_until_due() == 0:
+            self._advance_cleanup()
+
+    def _advance_cleanup(self) -> None:
+        try:
+            self._cleanup.advance(self._open_database())
+        except Exception as error:
+            log.error("No se pudo limpiar el contenido caducado: %s", _safe_detail(error))
+            self._cleanup.postpone()
+            self._close_database()
+            with contextlib.suppress(sqlite3.Error, OSError):
+                self._open_database().save_cleanup(None, "error")
 
     def _break_down_previous_calls(self) -> None:
         database = self._open_database()
@@ -272,24 +287,29 @@ class Recorder:
             self._recovered_previous_run = True
         return self._database
 
+    def _close_database(self) -> None:
+        if self._database is not None:
+            self._database.close()
+            self._database = None
+
     def _attempt(self, action) -> bool:
         try:
             action()
         except Exception as error:
             if not self._failing:
-                safe_detail = error if isinstance(error, (sqlite3.Error, OSError)) else ""
-                log.error(
-                    "El gateway no está registrando: %s %s", type(error).__name__, safe_detail
-                )
+                log.error("El gateway no está registrando: %s", _safe_detail(error))
             self._failing = True
-            if self._database is not None:
-                self._database.close()
-                self._database = None
+            self._close_database()
             return False
         if self._failing:
             log.warning("El gateway vuelve a registrar")
         self._failing = False
         return True
+
+
+def _safe_detail(error: Exception) -> str:
+    name = type(error).__name__
+    return f"{name} {error}" if isinstance(error, (sqlite3.Error, OSError)) else name
 
 
 def _leave_without_breakdown(call: Call) -> None:

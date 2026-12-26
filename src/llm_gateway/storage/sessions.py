@@ -152,8 +152,8 @@ def _set_message(
     if message is None:
         return
     connection.execute(
-        "UPDATE turns SET user_text = ?, text_hash = ?, position = ?, opened_by_main = ?"
-        " WHERE id = ?",
+        "UPDATE turns SET user_text = ?, text_hash = ?, position = ?, opened_by_main = ?,"
+        " content_expired_at = NULL WHERE id = ?",
         (
             message.text[:STORED_TEXT_CHARACTERS],
             message.text_hash,

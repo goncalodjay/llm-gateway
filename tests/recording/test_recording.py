@@ -8,6 +8,7 @@ import pytest
 
 from llm_gateway.pricing.rates_file import RatesFile
 from llm_gateway.recording.call import Call, UnredactedExchange
+from llm_gateway.recording.cleanup import ContentCleanup
 from llm_gateway.recording.recorder import Recorder
 from tests.support.gateway import Gateway
 from tests.support.provider import answers, event, message_events, streams
@@ -212,8 +213,13 @@ async def test_content_that_cannot_be_decompressed_is_noted_as_lost(provider, ga
     assert gateway.body(call["id"], "request") == {"model": "m"}
 
 
+def a_recorder(folder, **options):
+    rates, cleanup = RatesFile(folder / "rates.toml"), ContentCleanup(folder / "config.toml")
+    return Recorder(folder / "gateway.db", rates, cleanup, **options)
+
+
 def test_an_unexpected_failure_does_not_stop_the_recording(tmp_path):
-    recorder = Recorder(tmp_path / "gateway.db", RatesFile(tmp_path / "rates.toml"))
+    recorder = a_recorder(tmp_path)
     recorder.start()
     for path in ("/imposible-de-guardar-\udcff", "/v1/messages"):
         call = Call("claude", "inference", "POST", path, [])
@@ -237,7 +243,7 @@ async def test_files_are_private_to_the_user(gateway, agent):
 
 
 def test_a_full_queue_keeps_the_metadata_and_notes_the_missing_content(tmp_path):
-    recorder = Recorder(tmp_path / "gateway.db", RatesFile(tmp_path / "rates.toml"), queue_limit=10)
+    recorder = a_recorder(tmp_path, queue_limit=10)
     call = Call("claude", "inference", "POST", "/v1/messages", [])
     call.status = 200
     recorder.call_started(call)
