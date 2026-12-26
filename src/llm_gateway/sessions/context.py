@@ -4,13 +4,16 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 
 from llm_gateway.formats.conversation import Conversation, Message
-from llm_gateway.sessions import claude_code, codex
+from llm_gateway.sessions import claude_code, codex, opencode_go
 
 _WORKING_DIRECTORY = re.compile(
-    r"^[ \t]*(?:- )?(?:Primary working directory|Working directory):[ \t]*(\S.*)$",
+    r"^[ \t]*(?:(?:- )?(?:Primary |Current )?[Ww]orking directory:[ \t]*|<cwd>\n)(\S.*)$",
     re.MULTILINE,
 )
 
+
+OPENCODE_SESSION = "x-opencode-session"
+OPENCODE_PARENT_SESSION = "x-opencode-parent-session-id"
 
 type ReadHeaders = Callable[[Mapping[str, str]], str | None]
 
@@ -44,7 +47,12 @@ def _own_text(message: Message) -> str:
 def _declared_project(conversation: Conversation) -> str | None:
     declared = [
         *conversation.system_texts,
-        *(text for item in conversation.messages if item.role == "system" for text in item.texts),
+        *(
+            text
+            for item in conversation.messages
+            if item.role in ("system", "developer")
+            for text in item.texts
+        ),
     ]
     for text in declared:
         if found := _WORKING_DIRECTORY.search(text):
@@ -58,6 +66,14 @@ def _header(name: str) -> ReadHeaders:
 
 def _nothing(headers: Mapping[str, str]) -> None:
     return None
+
+
+def _opencode_main_session(headers: Mapping[str, str]) -> str | None:
+    return headers.get(OPENCODE_PARENT_SESSION) or headers.get(OPENCODE_SESSION)
+
+
+def _opencode_subagent(headers: Mapping[str, str]) -> str | None:
+    return headers.get(OPENCODE_SESSION) if headers.get(OPENCODE_PARENT_SESSION) else None
 
 
 @dataclass(frozen=True)
@@ -86,6 +102,15 @@ RULES = {
         is_housekeeping=codex.is_housekeeping,
         project=codex.project,
     ),
+    "opencode": AgentRules(
+        session=_opencode_main_session,
+        subagent=_opencode_subagent,
+        typed_text=opencode_go.typed_in_opencode,
+    ),
+    "hermes": AgentRules(
+        session=_header(OPENCODE_SESSION), typed_text=opencode_go.typed_in_hermes
+    ),
+    "pi": AgentRules(session=_header(OPENCODE_SESSION), typed_text=opencode_go.typed_in_pi),
 }
 
 

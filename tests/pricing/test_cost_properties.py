@@ -47,7 +47,16 @@ def rates_text(normal, tier, fast, search):
 
 def expected_prices(normal, tier, fast, usage, speed, geo):
     table = normal
-    if speed == "fast":
+    is_long = tier is not None and sum(usage[name] or 0 for name in CATEGORIES[:4]) > 100_000
+    if speed == "fast" and is_long:
+        if fast is None or not Fraction(normal["input"]) or not Fraction(normal["output"]):
+            return None
+        table = {
+            name: Fraction(price) * Fraction(fast[base]) / Fraction(normal[base])
+            for name, price in tier.items()
+            for base in ["output" if name == "output" else "input"]
+        }
+    elif speed == "fast":
         if fast is None:
             return None
         table = dict(fast)
@@ -55,7 +64,7 @@ def expected_prices(normal, tier, fast, usage, speed, geo):
             if name in normal and Fraction(normal["input"]):
                 proportion = Fraction(fast["input"]) / Fraction(normal["input"])
                 table[name] = Fraction(round(Fraction(normal[name]) * proportion * 10**6), 10**6)
-    elif tier is not None and sum(usage[name] or 0 for name in CATEGORIES[:4]) > 100_000:
+    elif is_long:
         table = tier
     multiplier = Fraction(11, 10) if geo == "us" else 1
     return {name: round(Fraction(price) * 10**6 * multiplier) for name, price in table.items()}
@@ -115,7 +124,7 @@ def test_a_cost_is_the_exact_sum_of_its_categories_or_unknown_but_never_a_false_
     saved = json.loads(json.dumps(cost.rate_data))
     assert saved["picousd_per_token"] == table
     prompt = sum(usage[name] or 0 for name in CATEGORIES[:4])
-    tiered = speed != "fast" and tier is not None and prompt > 100_000
+    tiered = tier is not None and prompt > 100_000
     assert saved["above_prompt_tokens"] == (100_000 if tiered else None)
     assert (saved["model"], saved["inference_geo"]) == ("m", geo)
     assert saved["speed"] == (speed or "standard")

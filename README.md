@@ -1,6 +1,6 @@
 # LLM Gateway
 
-Gateway local por el que pasan las llamadas a modelos de tus agentes de código. Las reenvía sin alterarlas y guarda qué se envió, qué respondió el modelo y cuánto tardó. Admite Claude Code y Codex.
+Gateway local por el que pasan las llamadas a modelos de tus agentes de código. Las reenvía sin alterarlas y guarda qué se envió, qué respondió el modelo y cuánto tardó. Admite Claude Code, Codex y, con OpenCode Go, también OpenCode, Hermes y Pi.
 
 ## Uso
 
@@ -11,6 +11,9 @@ uv tool install --editable .
 llm-gateway service install
 llm-gateway connect claude
 llm-gateway connect codex
+llm-gateway connect opencode
+llm-gateway connect hermes
+llm-gateway connect pi
 ```
 
 `service install` deja el gateway funcionando como servicio de usuario de systemd: arranca solo y se recupera si falla. Tras actualizar el código, reinícialo con `systemctl --user restart llm-gateway`. Sin systemd, arráncalo a mano con `llm-gateway serve`.
@@ -18,6 +21,18 @@ llm-gateway connect codex
 `connect claude` muestra el cambio, pide confirmación y dirige Claude Code al gateway. Conecta un solo perfil: el de `--config-dir`, el de `CLAUDE_CONFIG_DIR` o `~/.claude`. Claude Code conserva su inicio de sesión habitual, pero desactiva Remote Control mientras esté conectado. Reinicia las sesiones que ya estuvieran abiertas.
 
 `connect codex` hace lo mismo con `openai_base_url` en `config.toml` del perfil de `--config-dir`, de `CODEX_HOME` o de `~/.codex`. Sirve con el inicio de sesión de ChatGPT y con clave de API; el gateway distingue cada caso y usa el destino que corresponde. No conecta un perfil cuyo `model_provider` no sea `openai`, porque ese proveedor ignora la dirección.
+
+OpenCode, Hermes y Pi se conectan solo para el proveedor OpenCode Go (`opencode-go`); los demás proveedores que uses en ellos no pasan por el gateway. Cada agente sigue usando su propia clave.
+
+| Agente | Archivo | Clave |
+| --- | --- | --- |
+| `opencode` | `opencode.json` u `opencode.jsonc` en `$OPENCODE_CONFIG_DIR` o `~/.config/opencode` | `provider.opencode-go.options.baseURL` |
+| `hermes` | `config.yaml` en `$HERMES_HOME` o `~/.hermes` | `model.base_url` |
+| `pi` | `models.json` en `$PI_CODING_AGENT_DIR` o `~/.pi/agent` | `providers.opencode-go.baseUrl` |
+
+- Hermes debe tener `opencode-go` como proveedor principal. Reinícialo después de conectar o desconectar, también si funciona como servicio. Si luego cambias de proveedor, `status` lo indica.
+- Un archivo de OpenCode o de Pi con comentarios no se modifica: `connect` muestra lo que debes añadir a mano.
+- Los subagentes de Hermes aparecen como sesiones aparte.
 
 ```sh
 llm-gateway status              # servicio, perfiles conectados y última llamada
@@ -93,7 +108,7 @@ port = 8377
 upstream = "https://api.anthropic.com"
 ```
 
-Codex usa `https://chatgpt.com/backend-api/codex` o `https://api.openai.com/v1` según el inicio de sesión. Un `upstream` distinto en `[agents.codex]` sustituye a los dos.
+Codex usa `https://chatgpt.com/backend-api/codex` o `https://api.openai.com/v1` según el inicio de sesión. Un `upstream` distinto en `[agents.codex]` sustituye a los dos. OpenCode, Hermes y Pi usan `https://opencode.ai/zen/go/v1`.
 
 ### Tarifas
 

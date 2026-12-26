@@ -29,10 +29,13 @@ class Codex:
     def file_of(self, profile: Path) -> Path:
         return profile / "config.toml"
 
-    def refusal(self, text: str) -> str | None:
-        provider = _parse(text).get(PROVIDER_KEY, SUPPORTED_PROVIDER)
-        if provider == SUPPORTED_PROVIDER:
+    def uses_the_setting(self, text: str) -> bool:
+        return _parse(text).get(PROVIDER_KEY, SUPPORTED_PROVIDER) == SUPPORTED_PROVIDER
+
+    def refusal(self, profile: Path, text: str, address: str) -> str | None:
+        if self.uses_the_setting(text):
             return None
+        provider = _parse(text)[PROVIDER_KEY]
         return (
             f"{PROVIDER_KEY} es {json.dumps(provider, default=str, ensure_ascii=False)}, y ese"
             f" proveedor no usa {KEY}: sus llamadas no pasarían por el gateway"
@@ -44,8 +47,8 @@ class Codex:
             raise InvalidSettings(f"define {KEY} como una tabla y debe ser un texto")
         return None if item is None else item.as_string()
 
-    def has_section(self, text: str) -> bool:
-        return True
+    def missing_sections(self, text: str) -> int:
+        return 0
 
     def write(self, text: str, literal: str) -> str:
         document = _parse(text)
@@ -56,7 +59,7 @@ class Codex:
         document[KEY] = tomlkit.value(literal)
         return document.as_string()
 
-    def remove(self, text: str, *, created_section: bool) -> str:
+    def remove(self, text: str, *, created_sections: int) -> str:
         document = _parse(text)
         first_line, _, others = text.partition("\n")
         if first_line.removesuffix("\r") == f"{KEY} = {document[KEY].as_string()}":

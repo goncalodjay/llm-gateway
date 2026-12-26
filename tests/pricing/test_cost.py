@@ -29,6 +29,8 @@ def usage(model, input=0, read=None, write_5m=None, write_1h=None, output=0, **c
         (usage("claude-haiku-4-5-20251001", 1000), "0.001"),
         (usage("interno", 1000, requested_model="claude-haiku-4-5"), "0.001"),
         (usage("beam-contributor", 1000, output=1000), "0"),
+        (usage("gpt-6-sol", 1000, 271_000, output=1000, speed="fast"), "0.1324"),
+        (usage("gpt-6-sol", 1000, 272_000, output=1000, speed="fast"), "0.2556"),
     ],
 )
 def test_a_call_costs_the_public_rate_of_its_model(rates, used, usd):
@@ -53,6 +55,22 @@ def test_a_cost_that_cannot_be_known_is_never_zero(rates, used, reason):
     cost = cost_of(used, rates)
     assert (cost.picousd, cost.missing, cost.rate) == (None, reason, None)
     assert cost_of(usage("glm-5.4", 1000, write_5m=0), rates).picousd == 1_400_000_000
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        "input = 1\noutput = 1",
+        "input = 0\noutput = 1\n[models.m.fast]\ninput = 2\noutput = 2",
+        "input = 1\noutput = 0\n[models.m.fast]\ninput = 2\noutput = 2",
+    ],
+    ids=["no-fast-rate", "free-input", "free-output"],
+)
+def test_a_fast_call_above_a_tier_without_a_known_proportion_has_no_price(table):
+    tier = "[[models.m.tiers]]\nabove_prompt_tokens = 100\ninput = 4\noutput = 4"
+    rates = parse_rates(f"[models.m]\n{table}\n{tier}")
+    cost = cost_of(usage("m", 101, output=1, speed="fast"), rates)
+    assert (cost.picousd, cost.missing) == (None, "no_rate")
 
 
 @pytest.mark.parametrize(

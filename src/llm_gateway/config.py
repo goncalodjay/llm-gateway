@@ -14,9 +14,13 @@ from llm_gateway.pricing.spend import Subscription
 DEFAULT_PORT = 8377
 AGENTS = ("claude", "codex", "opencode", "hermes", "pi")
 CURRENCY = re.compile("[A-Z]{3}")
+OPENCODE_GO = "https://opencode.ai/zen/go/v1"
 DEFAULT_UPSTREAMS = {
     "claude": "https://api.anthropic.com",
     "codex": "https://api.openai.com/v1",
+    "opencode": OPENCODE_GO,
+    "hermes": OPENCODE_GO,
+    "pi": OPENCODE_GO,
 }
 
 

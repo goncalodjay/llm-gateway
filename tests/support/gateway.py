@@ -15,8 +15,14 @@ import aiohttp
 
 from llm_gateway.storage.database import Database
 
-
-OWN_PROFILES = ("CLAUDE_CONFIG_DIR", "CODEX_HOME")
+OWN_PROFILES = (
+    "CLAUDE_CONFIG_DIR",
+    "CODEX_HOME",
+    "HERMES_HOME",
+    "OPENCODE_CONFIG_DIR",
+    "PI_CODING_AGENT_DIR",
+)
+UPSTREAM_PATHS = {"claude": "", "codex": "", "opencode": "/v1", "hermes": "/v1", "pi": "/v1"}
 
 
 def free_port() -> int:
@@ -37,8 +43,11 @@ class Gateway:
         self.rates_file = home / "config" / "llm-gateway" / "rates.toml"
         self.config_file.parent.mkdir(parents=True, exist_ok=True)
         self.config_file.write_text(
-            f'port = {self.port}\n[agents.claude]\nupstream = "{upstream}"\n'
-            f'[agents.codex]\nupstream = "{upstream}"\n'
+            f"port = {self.port}\n"
+            + "".join(
+                f'[agents.{agent}]\nupstream = "{upstream}{path}"\n'
+                for agent, path in UPSTREAM_PATHS.items()
+            )
         )
         self.user_home = home / "user"
         self.user_home.mkdir(exist_ok=True)

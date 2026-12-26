@@ -3,6 +3,7 @@ from typing import Any
 
 LARGEST_STORABLE_COUNT = 2**63 - 1
 MALFORMED_EVENT_ERRORS = (ValueError, KeyError, TypeError, AttributeError)
+SPEEDS = {"auto": "standard", "default": "standard", "priority": "fast"}
 
 
 class UnknownFormat(Exception):
@@ -34,6 +35,10 @@ def type_of(block: Any) -> Any:
 def count_in(values: dict[str, Any], name: str) -> int | None:
     value = values.get(name)
     return value if type(value) is int and 0 <= value <= LARGEST_STORABLE_COUNT else None
+
+
+def listed(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
 
 
 def as_text(value: Any) -> str | None:

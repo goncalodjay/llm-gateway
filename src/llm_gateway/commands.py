@@ -27,9 +27,11 @@ DAY_MS = 24 * 60 * 60 * 1000
 STATES: dict[State, str] = {
     "connected": "conectado",
     "old_address": "conectado a un puerto anterior: repite connect",
+    "other_provider": "conectado, pero usa otro proveedor: sus llamadas no pasan por el gateway",
     "disconnected": "desconectado",
     "modified": "modificado a mano",
     "unreadable": "no se puede leer",
+    "not_installed": "no instalado",
 }
 ENDINGS: dict[Ending, str] = {
     "restored": "desconectado",
@@ -54,7 +56,7 @@ def connect(agent: str, config_dir: Path | None, confirmed: bool) -> int:
 
     print(f"Archivo: {change.connection.file}")
     print(f"Clave:   {adapter.setting}")
-    print(f"Actual:  {'(sin definir)' if change.current is None else change.current}")
+    print(f"Actual:  {change.current or '(sin definir)'}")
     print(f"Nuevo:   {adapter.literal(change.address)}")
     if change.destination is not None:
         print(f"El gateway enviará las llamadas a {change.destination}")

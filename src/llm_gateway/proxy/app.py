@@ -12,8 +12,10 @@ from yarl import URL
 
 from llm_gateway.agents.registry import Destinations, UnknownDestination
 from llm_gateway.api.errors import ApiError
+from llm_gateway.formats.protocols import is_inference
 from llm_gateway.proxy.headers import request_headers, response_headers
 from llm_gateway.proxy.response_calls import ResponseCalls
+from llm_gateway.proxy.routes import provider_address
 from llm_gateway.proxy.websocket import (
     HandshakeRefused,
     WebSocketRelay,
@@ -32,7 +34,6 @@ API_PREFIX = "/api/v1"
 LOCAL_ONLY = "solo se admiten llamadas locales"
 UNREACHABLE = "llm-gateway: no se pudo contactar con el proveedor"
 UNKNOWN_DESTINATION = "llm-gateway: no se pudo leer a qué proveedor enviar la llamada; mira el log"
-INFERENCE_ROUTES = {"claude": "/v1/messages", "codex": "/responses"}
 HEADERS_AIOHTTP_WOULD_ADD = ("User-Agent", "Accept", "Accept-Encoding", "Content-Type")
 
 _DESTINATIONS = web.AppKey("destinations", Destinations)
@@ -134,13 +135,13 @@ async def _forward(request: web.Request) -> web.StreamResponse:
         return _error(400, "invalid_request_error", "llm-gateway: ruta no válida")
 
     route = request.raw_path.removeprefix(f"/{agent}")
-    url = URL(upstream + route, encoded=True)
+    url = URL(provider_address(upstream, route), encoded=True)
     if is_websocket(request):
         return await _forward_websocket(request, agent, route, url)
     body = await request.read()
     call = Call(
         agent=agent,
-        kind=_kind(agent, request.method, route),
+        kind="inference" if request.method == "POST" and is_inference(route) else "auxiliary",
         method=request.method,
         path=redact_path(route),
         request_headers=redact_headers(request.headers.items()),
@@ -181,7 +182,7 @@ async def _forward_websocket(
 
     handshake = handshake_headers(provider)
     calls = None
-    if _is_inference_route(agent, route):
+    if is_inference(route):
         calls = ResponseCalls(
             recorder,
             agent,
@@ -199,15 +200,6 @@ async def _forward_websocket(
             calls.finish()
         else:
             recorder.call_ended(connection.finish())
-
-
-def _kind(agent: str, method: str, route: str):
-    is_inference = method == "POST" and _is_inference_route(agent, route)
-    return "inference" if is_inference else "auxiliary"
-
-
-def _is_inference_route(agent: str, route: str) -> bool:
-    return route.partition("?")[0] == INFERENCE_ROUTES[agent]
 
 
 class _Forwarding:

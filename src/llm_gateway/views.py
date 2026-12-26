@@ -156,7 +156,7 @@ def call_view(
 def content_of(database: Database, call: Mapping[str, Any]) -> CallContent:
     context = read_context(database, call["id"])
     response = database.read_body(call["id"], "response")
-    parts = protocol_of(call["agent"]).content_parts(context.request, response)
+    parts = protocol_of(call["path"]).content_parts(context.request, response)
     return CallContent(parts, context)
 
 
